@@ -33,7 +33,25 @@ def spanning_clusters(clusters):
     return ids[n > 1]
 
 
-def press_scores(post, prob, ds, clusters, K, sig, mode="exact", rows_fn=None, max_span_gib=16.0):
+def _with_derived(out, derived, slot, ids, sig):
+    """_batch_rows' output with the derived rows of this batch (`slot`: their configurations' slots) added:
+    each in its configuration's energy cluster, whitened at sig[0], a row block of its own."""
+    Pw, yw, k, blk = out
+    kd = np.asarray(ids["E"])[slot]
+    w = derived.w / sig[0]
+    live = (kd >= 0) & (w > 0)
+    if not live.any():
+        return out
+    b0 = (blk.max() + 1) if len(blk) else 0
+    Pw = np.concatenate([Pw, derived.P[live] * w[live, None]])
+    yw = np.concatenate([yw, derived.y[live] * w[live]])
+    k = np.concatenate([k, kd[live]])
+    blk = np.concatenate([blk, b0 + np.arange(int(live.sum()))])
+    o = np.argsort(k, kind="stable")
+    return Pw[o], yw[o], k[o], blk[o]
+
+
+def press_scores(post, prob, ds, clusters, K, sig, mode="exact", rows_fn=None, max_span_gib=16.0, derived=None):
     """`uq.jackknife.press_scores_rows` of the E/F/V rows of ds, whitened at the noise scales sig (E, F, V),
     with clusters[i] the cluster ids of batch i's rows (`uq.clusters.row_clusters`):
     G (L, K) with g~_k = Psi_k^T (I - H_kk)^-1 rho_k (rho_k = y~_k - Psi_k c), and lambda_max(H_kk).
@@ -47,14 +65,31 @@ def press_scores(post, prob, ds, clusters, K, sig, mode="exact", rows_fn=None, m
     (L, L) accumulator each (press_scores_rows; max_span_gib caps their total).
     rows_fn (ard.rows_fn_for): the joint rows [B | k(B, B_M)] of an ard-gp posterior; default the linear
     rows.  The prior root R0 (post.prior_root) stands in for D: W = L^-1 (Psi_k R0^-1)^T and, push-through,
-    g~_k = R0^T L z (M = 0: the diagonal D, evaluated as before)."""
+    g~_k = R0^T L z (M = 0: the diagonal D, evaluated as before).
+    derived (`derived.DerivedDesign` over ds's configurations): its rows join their configuration's energy
+    cluster, in that configuration's batch, so they add no spanning cluster."""
     from .rows import chunked_rows_fn
     rows = chunked_rows_fn(prob.model, prob.cfg) if rows_fn is None else rows_fn
+    if derived is not None and len(derived.y):
+        if rows_fn is not None:
+            raise ValueError("derived rows are linear-arm rows: not with the joint (ard-gp) rows")
+        from .derived import config_slots
+        b, s = config_slots(ds)
+        if len(derived.cluster_cfg) and derived.cluster_cfg.max() >= len(b):
+            raise ValueError(f"derived rows of configuration {derived.cluster_cfg.max()}, but ds has {len(b)}")
+        db, ds_ = b[derived.cluster_cfg], s[derived.cluster_cfg]
+    else:
+        derived = None
 
     def batches():
         for i in range(ds.n_batches):
             bt = jax.tree.map(lambda a, i=i: a[i], ds)
-            yield _batch_rows(rows(bt), bt, clusters[i], sig)
+            out = _batch_rows(rows(bt), bt, clusters[i], sig)
+            if derived is not None and np.any(db == i):
+                m = db == i
+                out = _with_derived(out, derived._replace(**{f: getattr(derived, f)[m] for f in derived._fields}),
+                                    ds_[m], clusters[i], sig)
+            yield out
     return press_scores_rows(post, batches(), K, mode, span=spanning_clusters(clusters), max_span_gib=max_span_gib)
 
 

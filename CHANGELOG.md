@@ -65,6 +65,17 @@
 
 ### Added
 
+- **Derived rows: fit energy differences (`aj fit --derived rows.json`).** A derived row is a fixed linear
+  combination of training energies, sum_k c_k E_k, fitted as one more energy row with its own weight and a
+  group name: defect - bulk differences, formation energies, phase energy differences. The rows enter the
+  energy factor of the QR statistics, so the evidence, MAP, posterior, `--uq ard` and its PRESS jackknife
+  all see them. A row belongs to one configuration (`"of"`), whose jackknife cluster and ARD hold-out
+  subset it follows. Rows whose one-body terms do not cancel are refused unless marked `allow_e0`.
+  `derived.json` reports each group's residuals. Linear arm, QR solver, float64 rows, one device. In
+  Python: `ace_jax.fit.derived` (`read_rows`, `write_rows`, `knn_reference`, `difference_rows`,
+  `intercept_rows`, `derived_design`, `with_derived`), `linear_qr_statistics(derived=)`,
+  `press_scores(derived=)`, `Problem.derived`. User page: `docs/user/howto/derived-rows.md`.
+
 - **Jackknife clusters of whole MD runs (`aj fit --uq ard --ard-cluster-by KEY|runs`).** The frames of
   one trajectory are correlated, so leaving out one frame at a time understates how much the fit depends
   on that run. With `--ard-cluster-by KEY`, the configurations that share the value of `info[KEY]` form
