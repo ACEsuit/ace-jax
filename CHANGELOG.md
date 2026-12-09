@@ -65,6 +65,17 @@
 
 ### Added
 
+- **Jackknife clusters of whole MD runs (`aj fit --uq ard --ard-cluster-by KEY|runs`).** The frames of
+  one trajectory are correlated, so leaving out one frame at a time understates how much the fit depends
+  on that run. With `--ard-cluster-by KEY`, the configurations that share the value of `info[KEY]` form
+  one jackknife cluster; `runs` finds runs from the data (consecutive configurations of one config_type
+  and size with the same cell; variable-cell trajectories in blocks of 10 frames). The default, one
+  cluster per configuration, does not change. `press_scores`
+  now takes clusters whose rows lie in several batches: each is accumulated in the push-through form,
+  one L x L matrix per such cluster (`max_span_gib`, default 16, bounds the total; `--ard-press block`
+  refuses them). In Python: `row_clusters(..., groups=)`, `detect_runs`, `cluster_labels`
+  (`ace_jax.uq.clusters`), `load_configs(group_key=)` and `Config.group`.
+
 - **Electron-density models (`aj density`).** A model that predicts the electron density of a structure
   as the coefficients of auxiliary functions on the atoms. Each coefficient vector is a linear function of
   the site features of the atom, as the on-site blocks of a Hamiltonian model. `aj density fit` fits the

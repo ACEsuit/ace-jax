@@ -187,6 +187,17 @@ $\ell/r_{\mathrm{cut}}\in\{2,3,4,6,\infty\}$ changed tip coverage by at most
 0.005. Sub-clustering acts only on the jackknife, which is built from $T$:
 large cells that appear only in a calibration set never enter it.
 
+**Correlated configurations.** Frames of one molecular-dynamics run are
+not independent: deleting one frame leaves its neighbours in the fit, and
+the jackknife then understates how much the fit depends on that run.
+`--ard-cluster-by KEY` makes every configuration with the same value of
+`info[KEY]` one cluster (all its rows, not split into blocks), and
+`--ard-cluster-by runs` finds the runs from consecutive configurations of
+one type and size with the same cell. Such a cluster can lie in several
+batches; its scores are then accumulated over them in the push-through form,
+$M=\sum_b W_bW_b^\top$, $v=\sum_b W_b\rho_b$ and
+$\tilde g_k=R_0^\top L(I-M)^{-1}v$, which is exact.
+
 **Two kinds of unit.** Jackknife clusters are an ingredient of the shape
 only. The validation split, the conformal quantiles and the weights all
 operate on whole configurations.

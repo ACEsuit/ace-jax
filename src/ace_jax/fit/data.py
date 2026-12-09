@@ -31,6 +31,7 @@ class Config(NamedTuple):
     w_V: float
     type_idx: int = 0          # config-type index (default type -> 0), for per-type sigma
     config_type: str = None    # the config_type label as written (reports, eval output)
+    group: str = None          # info[group_key] (load_configs): the jackknife cluster label, e.g. an MD run
 
 
 def _get(d, key):
@@ -117,7 +118,7 @@ def _stress_to_virial(s, cell):
 
 
 def load_configs(source, energy_key="energy", force_key="forces", virial_key="virial", stress_key=None,
-                 weights=None, weight_key="config_type", factors=None):
+                 weights=None, weight_key="config_type", factors=None, group_key=None):
     """`factors`: an optional list of `weights.WeightFactor`s (see
     `ace_jax.fit.weights`), composed via `compose()` into a single
     fn(meta, quantity) -> float that produces w_E/w_F/w_V.  `factors=None`
@@ -133,7 +134,9 @@ def load_configs(source, energy_key="energy", force_key="forces", virial_key="vi
     under the name it was written with, including `energy` / `forces`, which
     ase.io hides in a calculator.  `source` may instead be a list of ase.Atoms
     (labels in info / arrays, or a SinglePointCalculator's results).  `stress_key`:
-    a periodic config with no virial label takes virial = -stress * volume from it."""
+    a periodic config with no virial label takes virial = -stress * volume from it.  `group_key`: an info
+    key whose value (as a string) becomes `Config.group`, the jackknife cluster label of
+    `uq.clusters.row_clusters(groups=...)`; configs without it get None."""
     from .xyz import read_extxyz
     weights = weights or {"default": {"E": 1.0, "F": 1.0, "V": 1.0}}
     if "default" not in weights:
@@ -170,7 +173,11 @@ def load_configs(source, energy_key="energy", force_key="forces", virial_key="vi
             forces=None if F is None else _label(F, force_key, (n, 3), where),
             virial=None if V is None else _label(V, virial_key, (3, 3), where),
             w_E=weigh(meta, "E"), w_F=weigh(meta, "F"), w_V=weigh(meta, "V"),
-            type_idx=ti, config_type=None if at.info.get(weight_key) is None else str(at.info.get(weight_key))))
+            type_idx=ti, config_type=None if at.info.get(weight_key) is None else str(at.info.get(weight_key)),
+            group=None if group_key is None or _get(at.info, group_key) is None else str(_get(at.info, group_key))))
+    if group_key is not None and out and all(c.group is None for c in out):
+        raise ValueError(f"{source if is_path else 'structures'}: no config has the group key {group_key!r}; its per-config "
+                         f"info keys are {sorted(seen['info'] - {'config_type'})}")
     # a key the caller named (not the default) that no config has is a typo, not "no label"
     for key, default, where, expected in ((energy_key, "energy", "info", True),
                                           (force_key, "forces", "arrays", True),

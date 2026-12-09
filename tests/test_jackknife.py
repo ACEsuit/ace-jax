@@ -265,17 +265,137 @@ def test_press_block_mode(ard_setup):
     assert rel < 1.0
 
 
-def test_press_rejects_cluster_spanning_batches(ard_setup):
+def _n_live(ds):
+    return int(np.asarray(ds.cfg_mask).sum())
+
+
+def _groups_across_batches(ds):
+    """Group labels pairing live config j with j + n/2 (every pair spans two batches), the rest None."""
+    n = _n_live(ds)
+    g = [None] * n
+    for j in range(n // 2):
+        g[j] = g[j + n // 2] = f"g{j}"
+    return g
+
+
+def test_press_group_clusters_span_batches_and_equal_exact_deletion(ard_setup):
+    """A group cluster whose configurations lie in different batches: c - c_(-k) = A^-1 g~_k for the
+    deletion of the whole group, and the same G as the stacked push-through form."""
+    from ace_jax.uq.clusters import row_clusters
+    from ace_jax.fit.jackknife import press_scores, spanning_clusters
+    prob, ds, ev, h, post = ard_setup
+    sig = ev.sigmas(h)
+    assert ds.n_batches >= 2
+    rc, K = row_clusters(ds, None, float("inf"), groups=_groups_across_batches(ds))
+    assert K == _n_live(ds) - _n_live(ds) // 2
+    assert len(spanning_clusters(rc)) >= 1
+    Psi, y, kid = _rows(prob, ds, sig, rc=rc)
+    A = _A(post)
+    c = np.linalg.solve(A, Psi.T @ y)
+    G, lev = press_scores(post, prob, ds, rc, K, sig)
+    for k in range(K):
+        m = kid == k
+        ck = np.linalg.solve(A - Psi[m].T @ Psi[m], Psi[~m].T @ y[~m])
+        np.testing.assert_allclose(c - ck, np.linalg.solve(A, G[:, k]), rtol=1e-6, atol=_REFIT_ATOL * np.abs(c).max())
+        W = np.linalg.solve(np.asarray(post.chol), (Psi[m] * np.asarray(post.dinv)[None]).T)
+        np.testing.assert_allclose(lev[k], np.linalg.eigvalsh(W.T @ W).max(), rtol=1e-8, atol=1e-12)
+
+
+def test_press_rows_rejects_undeclared_spanning_cluster(ard_setup):
+    """press_scores_rows only accumulates clusters declared in `span`; any other repeat is an error."""
+    from ace_jax.uq.clusters import row_clusters
+    from ace_jax.fit.jackknife import _batch_rows
+    from ace_jax.fit.rows import chunked_rows_fn
+    from ace_jax.uq.jackknife import press_scores_rows
+    prob, ds, ev, h, post = ard_setup
+    rc, K = row_clusters(ds, None, float("inf"), groups=_groups_across_batches(ds))
+    rows = chunked_rows_fn(prob.model, prob.cfg)
+
+    def batches():
+        for i in range(ds.n_batches):
+            bt = jax.tree.map(lambda a, i=i: a[i], ds)
+            yield _batch_rows(rows(bt), bt, rc[i], ev.sigmas(h))
+    with pytest.raises(ValueError, match="spans batches"):
+        press_scores_rows(post, batches(), K)
+
+
+def test_press_spanning_limits(ard_setup):
     from ace_jax.uq.clusters import row_clusters
     from ace_jax.fit.jackknife import press_scores
     prob, ds, ev, h, post = ard_setup
-    rc, K = row_clusters(ds, None, float("inf"))
-    assert ds.n_batches >= 2
-    bad = [dict(b) for b in rc]
-    first = int(np.max(bad[0]["E"]))
-    bad[1] = {q: np.where(v >= 0, first, v) for q, v in bad[1].items()}             # batch 1 reuses an id
-    with pytest.raises(ValueError, match="spans batches"):
-        press_scores(post, prob, ds, bad, K, ev.sigmas(h))
+    rc, K = row_clusters(ds, None, float("inf"), groups=_groups_across_batches(ds))
+    with pytest.raises(ValueError, match="block"):
+        press_scores(post, prob, ds, rc, K, ev.sigmas(h), mode="block")
+    with pytest.raises(ValueError, match="max_span_gib"):
+        press_scores(post, prob, ds, rc, K, ev.sigmas(h), max_span_gib=1e-9)
+
+
+def test_press_unchanged_without_groups(ard_setup):
+    """groups=None and an all-None label list give the same clusters and the same scores."""
+    from ace_jax.uq.clusters import row_clusters
+    from ace_jax.fit.jackknife import press_scores
+    prob, ds, ev, h, post = ard_setup
+    rc0, K0 = row_clusters(ds, None, float("inf"))
+    rc1, K1 = row_clusters(ds, None, float("inf"), groups=[None] * _n_live(ds))
+    assert K0 == K1 and all(np.array_equal(a[q], b[q]) for a, b in zip(rc0, rc1) for q in "EFV")
+    G0, _ = press_scores(post, prob, ds, rc0, K0, ev.sigmas(h))
+    G1, _ = press_scores(post, prob, ds, rc1, K1, ev.sigmas(h))
+    np.testing.assert_array_equal(G0, G1)
+
+
+def test_row_clusters_groups_layout():
+    from ace_jax.uq.clusters import row_clusters
+    from ace_jax.fit.data import build_dataset
+    small = _cfg(bulk("Ni", "fcc", a=3.65, cubic=True).repeat(2))
+    large = _cfg(bulk("Ni", "fcc", a=3.65, cubic=True).repeat((12, 4, 4)))
+    ds = build_dataset([small, large, small, small], {"elements": [28], "rcut": 6.25}, np.zeros(1), 2)
+    rc, K = row_clusters(ds, [small, large, small, small], 18.75, groups=["a", None, "a", "b"])
+    # "a" -> 0 (configs 0 and 2, two batches), large -> 2 force blocks + 1 E/V cluster (1, 2, 3), "b" -> 4
+    assert K == 5
+    assert rc[0]["E"][0] == rc[1]["E"][0] == 0 and set(rc[1]["F"][rc[1]["F"] >= 0][:32]) == {0}
+    assert rc[0]["E"][1] == 3 and set(rc[0]["F"][rc[0]["F"] >= 1]) == {1, 2}
+    assert rc[1]["E"][1] == rc[1]["V"][1] == 4
+    with pytest.raises(ValueError, match="group labels"):
+        row_clusters(ds, [small, large, small, small], 18.75, groups=["a"])
+
+
+def test_detect_runs():
+    from ace_jax.uq.clusters import cluster_labels, detect_runs
+    at = bulk("Si", "diamond", a=5.43, cubic=True)
+
+    def c(ct, scale=1.0, n=1):
+        a = at.repeat(n)
+        a.set_cell(a.cell * scale, scale_atoms=True)
+        return _cfg(a)._replace(config_type=ct)
+    # an NVT run of 3, a lone config, an NVT run of 2 of another type, then a variable-cell run of 5
+    cs = [c("vac"), c("vac"), c("vac"), c("vac", n=2), c("int"), c("int")] + [c("npt", 1 + 0.01 * i) for i in range(5)]
+    lab = detect_runs(cs, block=3)
+    assert lab[:3] == ["run0"] * 3 and lab[3] == "run1" and lab[4:6] == ["run2"] * 2
+    assert lab[6:9] == ["run3"] * 3 and lab[9:] == ["run4"] * 2                    # cut into blocks of 3
+    sub = detect_runs(cs, block=3, types={"int"})
+    assert sub[4:6] == ["run0"] * 2 and all(x is None for i, x in enumerate(sub) if i not in (4, 5))
+    assert cluster_labels(cs, None) is None
+    assert cluster_labels([x._replace(group="r7") for x in cs], "md_run") == ["r7"] * len(cs)
+
+
+def test_load_configs_group_key(tmp_path):
+    from ase.io import write
+    from ace_jax.fit.data import load_configs
+    frames = []
+    for i in range(3):
+        a = bulk("Si", "diamond", a=5.43)
+        a.info["energy"] = -10.0 + i
+        a.arrays["forces"] = np.zeros((len(a), 3))
+        if i < 2:
+            a.info["md_run"] = 7
+        frames.append(a)
+    f = tmp_path / "x.xyz"
+    write(f, frames, format="extxyz")
+    cs = load_configs(str(f), group_key="md_run")
+    assert [c.group for c in cs] == ["7", "7", None]
+    assert all(c.group is None for c in load_configs(str(f)))
+    with pytest.raises(ValueError, match="group key"):
+        load_configs(str(f), group_key="no_such_key")
 
 
 def test_shape_factor_zero_spread_gives_zero_column(ard_setup):

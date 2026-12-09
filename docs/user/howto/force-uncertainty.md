@@ -388,6 +388,7 @@ default is `raw`.
 | `--ard-val-frac` | 0.2 | the fraction of the training configurations kept for validation of the scales (stratified by group) |
 | `--ard-transfer` | `exponent` | how the scale from the validation fit is applied to the model fitted on all data: `exponent` estimates the exponent $\beta$ for each fit, `sqrt` sets $\beta=\frac12$, `none` sets $\beta=0$ |
 | `--ard-cluster-size` | 3 | the side of the spatial blocks that large training cells are divided into, in units of $r_\text{cut}$ (`inf`: whole configurations) |
+| `--ard-cluster-by` | none | `KEY`: the configurations with the same value of `info[KEY]` (for example an MD run id) form one cluster; `runs`: find runs (consecutive configurations of one config_type and size with the same cell); none: one cluster per configuration |
 | `--ard-press` | `exact` | `exact` leave-one-cluster-out correction, or the faster `block` approximation |
 | `--ard-variance` | `sandwich` | the uncertainty shape: the jackknife (`sandwich`), or the posterior covariance (`kappa`) |
 | `--ard-mode` | `joint` | evidence fit of the noise and prior scales together, or `sequential` (prior scales only; less memory with `--uq ard`, but not with `--uq ard-gp`) |
