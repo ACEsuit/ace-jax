@@ -430,7 +430,7 @@ def _holdout_posterior(cfg, data, prob, theta, configs, body_col, ell, h0=None, 
     """A hold-out posterior on the training subset `configs` with its own shape (PRESS jackknife R, the
     legacy sandwich Q, or none for ard_variance "kappa" / the "mixed" ablation).  h0: the evidence fit's
     start (default the prior's).  Returns (post, h, logev, info, K, h_names)."""
-    from ..uq.clusters import row_clusters
+    from ..uq.clusters import cluster_labels, row_clusters
     from .data import build_dataset
     from .jackknife import press_scores, shape_factor
     mode = cfg.ard_mode
@@ -444,7 +444,7 @@ def _holdout_posterior(cfg, data, prob, theta, configs, body_col, ell, h0=None, 
     K = 0
     if cfg.ard_variance == "sandwich" and cfg._score_source == "fit":
         if cfg._shape_variant == "press":
-            rc, K = row_clusters(ds, configs, ell)
+            rc, K = row_clusters(ds, configs, ell, groups=cluster_labels(configs, cfg.ard_cluster_by))
             Gs, _ = press_scores(post, prob, ds, rc, K, ev.sigmas(h), mode=cfg.ard_press, rows_fn=gp["rows_fn"])
             post = post._replace(R=shape_factor(post, Gs, cfg.ard_shape_tau))
         else:
@@ -476,7 +476,7 @@ def run_ard_stage(cfg, data, built, theta, log=print, full_stats=None):
     already cached -- the pipeline objective's.  The joint full refit then uses them as they are
     instead of a second pass over the training set (spec 3); sequential mode ignores them."""
     import time
-    from ..uq.clusters import row_clusters
+    from ..uq.clusters import cluster_labels, row_clusters
     from ..uq.conformal import (assign_groups, band_edges, config_strata, group_scales, n_groups, pooled_lam_rms,
                             shell_reference, stratified_split, transfer_exponent, transfer_fixed)
     from .data import build_dataset
@@ -564,7 +564,11 @@ def run_ard_stage(cfg, data, built, theta, log=print, full_stats=None):
     K, lev = 0, np.zeros(0)
     if variance == "sandwich":
         if variant == "press":
-            rc, K = row_clusters(data.ds_train, data.train, ell)
+            rc, K = row_clusters(data.ds_train, data.train, ell, groups=cluster_labels(data.train, cfg.ard_cluster_by))
+            if cfg.ard_cluster_by is not None:
+                from .jackknife import spanning_clusters
+                log(f"ARD: PRESS over {K} jackknife clusters (grouped by {cfg.ard_cluster_by!r}; "
+                    f"{len(spanning_clusters(rc))} span batches)")
             Gf, lev = press_scores(post, prob, data.ds_train, rc, K, ev.sigmas(h), mode=cfg.ard_press,
                                    rows_fn=gp["rows_fn"])
             post = post._replace(R=shape_factor(post, Gf, cfg.ard_shape_tau))
