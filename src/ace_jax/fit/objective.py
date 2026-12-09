@@ -28,6 +28,7 @@ class Problem(NamedTuple):
     e0_prec: object = None  # (NZ,) fixed prior precision of the joint-E0 columns (cfg.e0_cols)
     lml_solver: str = "cholesky"  # "qr": the linear arm's LML and posterior from QRStats (make_lml)
     row_dtype: str = "float64"    # "float32": QR statistics from float32 rows (stats.linear_qr_statistics)
+    derived: object = None        # derived.DerivedDesign: extra energy rows of the training set (QR form only)
 
 
 def linear_prior_diag(theta, prob):
@@ -194,6 +195,9 @@ def make_lml(prob, ds, mesh=None, cache_linear=True, n_types=1, n_free_ratios=0,
     (default type row pinned to 0).  The per-(quantity, type) Gram is streamed
     ONCE and cached exactly like the single-type linear Gram; only the noise
     scaling 1/sigma_{q,t}^2 depends on the ratios, so caching is preserved."""
+    if getattr(prob, "derived", None) is not None and (n_free_ratios or mesh is not None or not uses_qr(prob)):
+        raise ValueError("derived rows enter the single-device QR statistics only (lml_solver qr/svd, linear arm, "
+                         "one noise type)")
     if n_free_ratios:
         from .hypers import Hypers
         from .stats import (assemble_statistics_typed, linear_statistics_typed,
@@ -213,7 +217,8 @@ def make_lml(prob, ds, mesh=None, cache_linear=True, n_types=1, n_free_ratios=0,
     if uses_qr(prob) and mesh is None:
         from .stats import linear_qr_statistics
         qs = linear_qr_statistics(prob.model, prob.cfg, ds,      # a host loop on the CPU: not jitted
-                                  row_dtype=getattr(prob, "row_dtype", "float64"))
+                                  row_dtype=getattr(prob, "row_dtype", "float64"),
+                                  derived=getattr(prob, "derived", None))
         jax.block_until_ready(qs)
 
         if _host_qr_eval(qs):     # the structured host evaluation (fit/lml_host.py): same evidence, ~10x faster

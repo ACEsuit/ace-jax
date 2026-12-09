@@ -24,6 +24,7 @@ class FitData(NamedTuple):
     source: str = ""                    # log label: the model path, or "basis Si order 3 ..."
     basis: object = None                # the Basis when built/passed in memory, else None; its
                                         # .model is `model` before E0 (one copy of the arrays)
+    derived: object = None              # fit.derived.DerivedRows over train (cfg.derived), else None
 
 
 def _zero_base(c):
@@ -201,6 +202,13 @@ def load_fit_data(cfg, *, data=None, train=None, test=None, ood=None, log=print)
         base_test = [_zero_base(c) for c in test_o]
         base_ood = [_zero_base(c) for c in ood_o]
 
+    derived = None
+    if getattr(cfg, "derived", None) is not None:
+        if data is not None:
+            raise ValueError("derived rows name training configurations of a training file: use train=, not data=")
+        from ..derived import read_rows
+        derived = read_rows(cfg.derived, train_o, train=train if isinstance(train, (str, os.PathLike)) else None)
+        log(f"derived rows: {len(derived)} from {cfg.derived}")
     els = [int(e) for e in meta["elements"]]
     if cfg.e0 in ("lsq", "prefit"):    # lsq refines it jointly in the fit (cfg.joint_e0)
         E0 = lsq_e0(tr, els, float(meta["rcut"]), log=log)
@@ -219,4 +227,4 @@ def load_fit_data(cfg, *, data=None, train=None, test=None, ood=None, log=print)
     ds_ood = build_dataset(od, meta, E0, cfg.batch, **pk) if od else None
     return FitData(tr, te, od, train_o, test_o, ood_o, base_train, base_test, base_ood,
                    np.asarray(E0), ds_train, ds_test, ds_ood, model, meta, z, perm,
-                   r0=basis_r0(meta), source=label, basis=basis)
+                   r0=basis_r0(meta), source=label, basis=basis, derived=derived)
