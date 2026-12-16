@@ -333,7 +333,7 @@ class BatchList(NamedTuple):
     overflow: object             # (B,) a structure outgrew K at the last build: its energy and forces are NaN
 
 
-def energy_fn(model, cutoff, K=None, chunk=None):
+def energy_fn(model, cutoff, K=None, chunk=None, edge_dtype=None):
     """`energy(R, neighbor)`: the energy of ONE structure, R (N, 3), neighbor its `BatchList` slice -- the
     form JAX-MD's `simulate.*` and `minimize.*` take (they pass `neighbor=` through), to jax.vmap over the
     batch.  Edge vectors are the list's rij0 moved with the atoms; slots beyond `cutoff` (the skin pairs)
@@ -341,7 +341,10 @@ def energy_fn(model, cutoff, K=None, chunk=None):
     in-cutoff slots into K model slots (a row with more than K, or a list flagged `overflow`, makes energy
     and forces NaN: never truncation), `chunk` sets rows per dense block, padding atoms carry no energy.
     `model` is the JAX model or the kernel (`eval.ffi.KernelModel`: C++, or CUDA on a GPU), which runs a
-    vmapped batch as one call; positions-only derivatives either way."""
+    vmapped batch as one call; first derivatives in the positions either way, second ones (`hvp_fn`) with the
+    JAX model only.  `edge_dtype`: the edge vectors, formed and tested against the cutoff in R's dtype, are
+    cast to it for the model: float32 for a float32 model under float64 positions (`ACECalculator.hvp_model`),
+    whose energy stays a float64 total and whose gradient in R is float64."""
 
     from .eval.dense import dense_energy
 
@@ -350,8 +353,23 @@ def energy_fn(model, cutoff, K=None, chunk=None):
         d = R - nl.position0
         rij = nl.rij0 + d[nl.idx] - d[:, None]
         valid = nl.mask & ((rij * rij).sum(-1) < cutoff * cutoff)
+        if edge_dtype is not None:
+            rij = rij.astype(edge_dtype)
         return dense_energy(model, rij, nl.idx, valid, nl.species, K, chunk, nl.overflow, nl.live)[0]
     return energy
+
+
+def hvp_fn(energy):
+    """`hvp(R, w, neighbor)` = H w for ONE structure, H = d2E / dR dR the Hessian of `energy(R, neighbor)`
+    (an `energy_fn` over a JAX model) in the positions and w (N, 3) a direction: the change of the gradient
+    along w, so the forces change by -H w.  Forward over reverse (jax.jvp of jax.grad): one call, about 2.4
+    gradients, exact to the model's rounding, no step to choose (reverse over forward was 5% slower on a
+    GPU).  jax.vmap it over a batch like the energy; inside jax.jit / lax.scan like it too."""
+    import jax
+
+    def hvp(R, w, neighbor, **kwargs):
+        return jax.jvp(jax.grad(lambda r: energy(r, neighbor=neighbor, **kwargs)), (R,), (w,))[1]
+    return hvp
 
 
 def _mass_like(mass, live):
@@ -467,13 +485,23 @@ class BatchNeighbours:
         count = jax.jit(lambda R, nl: jax.vmap(lambda r, n: _in_cutoff(r, n, rc))(R, nl).max())(R, neighbor)
         return int(count)
 
-    def energy_fn(self, neighbor=None, K="auto", chunk="auto", headroom=1.2):
+    def energy_fn(self, neighbor=None, K="auto", chunk="auto", headroom=1.2, precision=None):
         """`BatchCalculator.energy_fn` sized for this batch.  K "auto": the in-cutoff `capacity` of
         `neighbor` (default: a fresh `allocate()`) times `headroom`, rounded (`skin.round_k`): the model
         evaluates K slots per row instead of the list's cutoff + skin slots (~1.5x fewer at rc 5.5, skin 1),
         and a row that outgrows K makes the energy NaN.  None: every list slot, masked.  chunk "auto": rows
         per dense block from the lammps-jax rule (`jaxmd.block_rows`) for the whole batch's B x N rows,
-        divided among the B structures (one block, unblocked, when it holds a whole structure)."""
+        divided among the B structures (one block, unblocked, when it holds a whole structure).
+        `precision`: as `BatchCalculator.energy_fn`."""
+        return self.calc.energy_fn(*self._sizes(neighbor, K, chunk, headroom), precision)
+
+    def hvp_fn(self, neighbor=None, K="auto", chunk="auto", headroom=1.2, precision="mixed"):
+        """`BatchCalculator.hvp_fn` sized for this batch as `energy_fn` sizes the energy: the same K and
+        the same row blocks (3,448 rows, float32 model, RTX A4500, ms a product: four blocks 15.8, three
+        16.4, five 17.4, one 18.4, two 18.9, ten 19.6)."""
+        return self.calc.hvp_fn(*self._sizes(neighbor, K, chunk, headroom), precision)
+
+    def _sizes(self, neighbor, K, chunk, headroom):
         from .calc.skin import round_k
         from .jaxmd import block_rows
         if K == "auto":
@@ -482,7 +510,7 @@ class BatchNeighbours:
             (B, N), k = self.batch.shape, K or (self.K or 1)
             per = block_rows(self.calc.model, B * N, k, self.positions.dtype.itemsize) // B
             chunk = None if per >= N else max(per, 1)
-        return energy_fn(self.calc.eval_model, self.cutoff, K, chunk)
+        return K, chunk
 
     def needs_rebuild(self, positions, neighbor):
         """(B,) bool: a live atom has moved more than skin / 2 since the build."""
@@ -706,12 +734,28 @@ class BatchCalculator:
             K = round_k(int(kmax.max()))
             stats["k_retries"] += 1
 
-    def energy_fn(self, K=None, chunk=None):
+    def energy_fn(self, K=None, chunk=None, precision=None):
         """JAX-MD's energy function for one structure, `energy(R, neighbor=...)`, over this calculator's
         evaluation model (`batch.energy_fn`); jax.vmap the integrator or optimizer over the batch.  With
         ffi the kernel (C++, or CUDA on a GPU) evaluates it: one call for the whole vmapped batch.  `K` compacts the
-        in-cutoff slots, `chunk` sets the row blocks; `BatchNeighbours.energy_fn` sizes both for a batch."""
-        return energy_fn(self.eval_model, self.cutoff, K, chunk)
+        in-cutoff slots, `chunk` sets the row blocks; `BatchNeighbours.energy_fn` sizes both for a batch.
+        `precision` "mixed" or "float64": over `ACECalculator.hvp_model(precision)` instead, the JAX model
+        whatever `ffi` is; "mixed" is that model in float32 on float64 positions and edge vectors (energy
+        and gradient returned in float64, with float32 rounding: `docs/user/howto/precision.md`)."""
+        if precision is None:
+            return energy_fn(self.eval_model, self.cutoff, K, chunk)
+        return energy_fn(self.calc.hvp_model(precision), self.cutoff, K, chunk,
+                         edge_dtype=np.float32 if precision == "mixed" else None)
+
+    def hvp_fn(self, K=None, chunk=None, precision="mixed"):
+        """`hvp(R, w, neighbor)` = H w for one structure, H the Hessian of the energy in the positions
+        (`batch.hvp_fn` of `energy_fn(K, chunk, precision)`; the forces change by -H w), float64 in and
+        out.  For tangent and Newton-Krylov methods along a float64 trajectory, in place of a finite
+        difference of forces.  precision "mixed" (default; `ACECalculator.hvp_model`): a 3,360-atom
+        silicon slab with a linear ACE on an RTX A4500, 16 ms a product against 51 ms in "float64" and 23 ms
+        for the float64 kernel's force call, H w within 4e-4 to 7e-4 of float64 (the model's float32
+        rounding: compare the two on the structure at hand).  "float64": exact to float64 rounding."""
+        return hvp_fn(self.energy_fn(K, chunk, precision))
 
     def neighbour_lists(self, atoms_list, skin=1.0):
         """`BatchNeighbours` for vmapped MD or relaxation of `atoms_list`: all structures in ONE padded batch

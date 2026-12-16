@@ -178,6 +178,14 @@ To set mixed precision:
 Mixed precision needs the kernel and float64. It uses the same compiled
 kernel library as float64.
 
+## Mixed precision for Hessian-vector products
+
+`nb.hvp_fn(nl, precision="mixed")` calculates Hessian-vector products with
+the JAX model in float32. The positions, the bond vectors and the result stay
+float64. See
+[Hessian-vector products](batch.md#hessian-vector-products) for the speed
+and the error.
+
 ## Check a new task
 
 1. Measure the float32 error of the model on structures of the task.

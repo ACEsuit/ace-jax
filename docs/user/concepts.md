@@ -291,7 +291,8 @@ These pages use the words below with one meaning only.
 | uncertainty shape | the per-atom 3×3 matrix $V$ of `--uq ard`, which shows where the model is not certain and in which direction |
 | kernel | the compiled C++ or CUDA program that evaluates a linear ACE model in place of the JAX model (`ffi=True`) |
 | product basis | the products of the one-particle basis functions of an atom. Its calculation uses most of the time of a large model |
-| mixed precision | a mode of the kernel: the product basis in float32, all other quantities in float64 (`ffi_precision="mixed"`) |
+| mixed precision | a calculation with a part in float32 and the other quantities in float64. The kernel: the product basis in float32 (`ffi_precision="mixed"`). Hessian-vector products: the model in float32, the positions and bond vectors in float64 (`precision="mixed"`) |
+| Hessian-vector product | the matrix of second derivatives of the energy with respect to the positions, multiplied by one vector for each atom |
 | Hamiltonian model | a model that predicts the blocks of the Hamiltonian matrix H and the overlap matrix S of a structure |
 | block | the part of H or S that connects the orbitals of one atom with the orbitals of a second atom. An on-site block connects an atom with itself |
 | channel | one operator that a Hamiltonian model predicts: `H`, `S`, or `H_up` and `H_dn` for collinear spin |

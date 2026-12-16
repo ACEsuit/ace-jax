@@ -23,6 +23,7 @@ from ..eval.nlist import dense_from_sparse, dense_graph, have_matscipy_neighbour
 from . import skin as skin_list
 
 ENERGY_REFERENCES = ("absolute", "E0")
+HVP_PRECISIONS = ("mixed", "float64")      # `ACECalculator.hvp_model`
 from .skin import round_k as _round_k
 
 # Below this many edges "auto" keeps the gather form: compile time dominates and
@@ -349,6 +350,77 @@ class ACECalculator(Calculator):
         self._by_bucket = {}                  # edge bucket -> calibrated form
         self._skin_state = None               # the skin list in use (calc.skin.SkinState)
         self._skin_step = None                # f(u, arrays, K), bound to this model's weights
+        self._hvp_models = {}                 # precision -> (model, radial table info) of `hvp_model`
+
+    def hvp_model(self, precision="mixed"):
+        """The JAX model that second derivatives in the positions are taken through (`batch.hvp_fn`): the
+        kernels have none, and on a GPU with slow float64 the float64 JAX model costs a Hessian-vector
+        product 2.2 force calls of the kernel.  Needs x64 and a float64 calculator; built once per
+        `calc.model`.
+
+        "mixed": the evaluation form in float32, to be given float64 EDGE VECTORS cast to float32
+        (`batch.energy_fn(edge_dtype=)`), with the radial as a table in r held as a cubic per interval
+        (`radial_table=True` unless the calculator has its own setting; `ACEModel.spline_poly`).  What
+        each stage needs was measured on a 3,360-atom silicon slab with a linear ACE on an RTX A4500,
+        as the relative error of H w against float64 with only that stage in float32: harmonics 4e-7,
+        sums over neighbours 3e-5, product basis 4e-4 to 8e-4, analytic radial 6e-2 to 9e-2.  The radial
+        is the one stage that cannot be float32 as it stands: the polynomial recursion in the transformed
+        distance loses 1e-6 to 5e-6 of R_nl there, which the readout's cancelling terms amplify.  A table
+        in r read in float32 keeps R and R' (`spline_local`) but its R'' only as a cubic per interval.  So
+        nothing per edge or per atom is left in float64; float64 are the positions, the edge vectors and
+        the table's fit.  ACEModel only.
+
+        "float64": the float64 JAX model, `eval_model` itself without the kernel.
+
+        `hvp_info(precision)` gives the radial table used (None without one)."""
+        return self._hvp_form(precision)[0]
+
+    def hvp_info(self, precision="mixed"):
+        """The radial table of `hvp_model(precision)`: `splinify.radial_table`'s info, None without one."""
+        return self._hvp_form(precision)[1]
+
+    def _hvp_form(self, precision):
+        if precision not in HVP_PRECISIONS:
+            raise ValueError(f"precision is one of {HVP_PRECISIONS}, got {precision!r}")
+        if precision in self._hvp_models:
+            return self._hvp_models[precision]
+        import jax
+        import jax.numpy as jnp
+        if not jax.config.jax_enable_x64 or (self._eval_dtype is not None and np.dtype(self._eval_dtype) != np.float64):
+            raise ValueError("hvp_model is for a float64 calculator (float64 positions): enable jax_enable_x64 "
+                             "and leave dtype at float64")
+        mixed = precision == "mixed"
+        if not mixed and self._ffi is None:
+            out = (self._eval_model, self._radial_table)
+        else:
+            opt = self._radial_table_opt
+            if mixed and (opt is None or opt is False):
+                opt = True
+            m, info = with_radial_table(lean_form(self._model, self._spline_tol, self._spline_intervals)
+                                        if self._lean else self._model, opt)
+            if mixed:
+                if not hasattr(m, "spline_poly"):
+                    raise ValueError(f"hvp_model('mixed') needs an ACEModel, got {type(m).__name__}: use 'float64'")
+                m = m.spline_poly()
+            out = (self._jax_form(m, jnp.float32 if mixed else None), info)
+        self._hvp_models[precision] = out
+        return out
+
+    def _jax_form(self, eval_model, dtype):
+        """`eval_model` (lean, tabulated) as the JAX model evaluates it: the product basis form of
+        `aa_dag`, E0 by the energy reference, then `dtype`."""
+        from ..eval.aa_dag import resolve_aa_dag, with_aa_dag
+        aa_dag_used = resolve_aa_dag(eval_model, self._aa_dag)
+        if aa_dag_used is not None:
+            eval_model = with_aa_dag(eval_model, aa_dag_used)
+        if self._energy_reference == "E0":
+            import equinox as eqx
+            import jax.numpy as jnp
+            eval_model = eqx.tree_at(lambda m: m.E0, eval_model, jnp.zeros_like(eval_model.E0))
+        if dtype is not None:
+            from ..eval.api import with_dtype
+            eval_model = with_dtype(eval_model, dtype)
+        return eval_model
 
     def _eval_form(self, model, ffi_lib):
         """(eval_model, splined, radial_table, aa_dag) for `model`: lean, splines, the radial table, the

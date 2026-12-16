@@ -263,7 +263,68 @@ Each structure keeps its own FIRE step size.
     kernel, and `jax.vmap` sends the whole batch to it in one call. On 32 cores
     this MD is 37 to 48 times faster than with the JAX model, for 64 structures
     of 8 or 64 Si atoms. The kernel gives forces only: it does not give second
-    derivatives.
+    derivatives. For these, see
+    [Hessian-vector products](#hessian-vector-products).
+
+## Hessian-vector products
+
+The Hessian $H$ is the matrix of the second derivatives of the energy with
+respect to the positions. A Hessian-vector product is $H w$, where $w$ has
+one vector for each atom. When the atoms move by a small step $\epsilon w$,
+the forces change by $-\epsilon H w$. Tangent methods and Newton-Krylov
+solvers use this product in place of a finite difference of forces.
+
+`nb.hvp_fn(nl)` gives the product for one structure. Use it as you use
+`nb.energy_fn(nl)`:
+
+```python
+hvp = nb.hvp_fn(nl)                            # precision="mixed"
+Hw = jax.jit(jax.vmap(hvp))(R, w, nl)          # (B, N, 3), float64
+```
+
+- `R` and `w` are float64 arrays of shape `(B, N, 3)`. Enable float64.
+- The product is an exact derivative of the model. You do not select a step
+  size.
+- The function operates in `jax.jit`, `jax.vmap` and `jax.lax.scan`.
+- One product uses approximately the time of 2.4 force calculations of
+  the same precision.
+
+`precision` sets the arithmetic:
+
+| `precision` | arithmetic | use |
+|---|---|---|
+| `"mixed"` (default) | The model is float32. The positions, the bond vectors and the result are float64. | GPUs with low float64 throughput |
+| `"float64"` | All quantities are float64. | The reference, and GPUs with full float64 throughput |
+
+These are the values for a silicon slab of 3,360 atoms with a linear ACE
+model on an RTX A4500:
+
+| quantity | `"mixed"` | `"float64"` |
+|---|---|---|
+| time for one product | 16 ms | 51 ms |
+| time for one gradient of the same energy | 7 ms | 22 ms |
+| relative error of $H w$ | 4e-4 to 7e-4 | reference |
+
+One force calculation of the float64 CUDA kernel uses 23 ms for this
+structure. The error of `"mixed"` is the float32 round-off error of the
+product basis.
+
+`"mixed"` is for ACE models. It uses a table of the radial basis that is
+made in float64. Radial polynomials of a high degree lose accuracy in
+float32 if no table is used.
+
+!!! warning "Measure the error of mixed precision for your model"
+    The error depends on the model. Compare `precision="mixed"` with
+    `precision="float64"` on a structure of your task before you use it.
+
+The kernels do not give second derivatives. `hvp_fn` thus always uses the JAX
+model, also when the calculator has `ffi=True`. You can calculate a
+trajectory with the kernel and the products along it with `hvp_fn`.
+
+`nb.energy_fn(nl, precision="mixed")` gives the energy of the same float32
+model. Its gradient is float64. For the slab, the forces have a relative
+error of 1e-2, because the forces are small near equilibrium. Do not use
+them for finite differences.
 
 ## `aj eval`
 
@@ -278,5 +339,7 @@ model. You do not have to change the command.
   [Per-atom force uncertainty](force-uncertainty.md)).
 - The forces are derivatives with respect to positions only. For
   derivatives with respect to the coefficients, use the JAX model directly.
+- Second derivatives are available as
+  [Hessian-vector products](#hessian-vector-products) only.
 - MD and geometry optimisation use JAX-MD (see above). The cell is fixed:
   NPT and cell relaxation are not available.
