@@ -194,7 +194,8 @@ def float32_rows(model, ds):
             None if ds is None else ds._replace(rij=jnp.asarray(ds.rij, jnp.float32)))
 
 
-def linear_qr_statistics(model, cfg, ds, merge_rows=None, host=None, row_dtype="float64", cached_rows=False):
+def linear_qr_statistics(model, cfg, ds, merge_rows=None, host=None, row_dtype="float64", cached_rows=False,
+                         derived=None):
     """linear_statistics in QR form (QRStats): one streaming pass over the same linear rows,
     folded into the per-quantity factors by batched updating QRs (QR_MERGE_ROWS_PER_L) -- on
     the host on the CPU backend (host_qr_stream says why), as a lax.scan on a device
@@ -209,7 +210,14 @@ def linear_qr_statistics(model, cfg, ds, merge_rows=None, host=None, row_dtype="
     call: taking the model as an argument there moves the bit-exact pipeline goldens (roundoff,
     amplified by the MAP: 3e-4 in run_linear_pops_auto's coefficients), so it is left for a
     change that re-records them.  cached_rows=True takes the module-level `_qr_rows_jit` there instead
-    (the ARD stage, which runs several passes per fit and must not recompile on a repeat)."""
+    (the ARD stage, which runs several passes per fit and must not recompile on a repeat).
+    derived: a `derived.DerivedDesign` merged into the energy factor after the pass (float64 only); the
+    checkpointed statistics are those of ds alone."""
+    if derived is not None and len(derived.y):
+        if row_dtype != "float64":
+            raise ValueError("derived rows need float64 QR statistics (row_precision float64)")
+        from .derived import with_derived
+        return with_derived(linear_qr_statistics(model, cfg, ds, merge_rows, host, row_dtype, cached_rows), derived)
     L = cfg.len_basis
     if host is None:
         host = jax.default_backend() == "cpu"

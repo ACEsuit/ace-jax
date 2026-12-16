@@ -97,6 +97,8 @@ class FitConfig:
     ard_press: str = "exact"             # "exact" | "block" PRESS correction of the jackknife scores
     ard_cluster_by: str | None = None    # jackknife clusters: an info key (configs sharing its value form one
                                          # cluster, e.g. an MD run), "runs" (uq.clusters.detect_runs), None: per config
+    derived: str | None = None           # derived rows file (fit.derived): fixed combinations of training energies
+                                         # fitted as extra energy rows, e.g. defect - bulk differences
     ard_shape_tau: float = 1.0           # fraction of sum sigma^2 kept in the shape factor R
     ard_transfer: str = "exponent"       # hold-out -> served scale: "exponent" (per-fit beta) | "sqrt" | "none"
     ard_n_min: int = 20                  # groups with fewer T_val configurations borrow a neighbour's scales
@@ -295,4 +297,19 @@ class FitConfig:
                 raise ValueError(f"radial_cg_iters must be >= 1, got {self.radial_cg_iters}")
             if not len(self.radial_lam_grid):
                 raise ValueError("radial_lam_grid must hold at least one roughness weight")
+        if self.derived is not None:
+            why = ("arm gp" if self.arm != "linear" else
+                   f"uq {self.uq!r}" if self.uq not in ("blr", "ard") else
+                   "solver lstsq" if self.solver == "lstsq" else
+                   "lml_solver cholesky" if self.lml_solver == "cholesky" else
+                   "row_precision float32" if self.row_precision != "float64" else
+                   "objective loo" if self.objective != "lml" else
+                   "devices > 1" if self.devices > 1 else
+                   "sigma_type" if self.sigma_type else
+                   "learn_radial" if self.learn_radial else
+                   "ard_solver cholesky" if self.uq == "ard" and self.ard_solver != "qr" else
+                   "the legacy sandwich shape" if (self.uq == "ard" and self.ard_variance == "sandwich"
+                                                   and self._shape_variant != "press") else None)
+            if why is not None:
+                raise ValueError(f"derived rows enter the linear arm's QR statistics only: not with {why}")
         return self

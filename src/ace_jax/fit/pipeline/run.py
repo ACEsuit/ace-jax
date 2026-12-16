@@ -52,7 +52,7 @@ def fit(cfg, data, log=print, on_stage=None):
                                          checkpoint=lambda *a: stage("radial_candidate", a))
         stage("radial", radial)
     with progress_stage("problem"):
-        b = build_problem(cfg, data)
+        b = build_problem(cfg, data, log=log)
     if cfg.solver == "lstsq":       # no objective, no MAP: one weighted least-squares solve
         from .lstsq import fit_lstsq
         with highest_precision():

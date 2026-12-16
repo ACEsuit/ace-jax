@@ -55,9 +55,12 @@ def ard_statistics(theta, prob, ds, mode, columns="linear", solver="cholesky"):
         if mode not in ("joint", "sequential"):
             raise ValueError(f"ard mode must be 'joint' or 'sequential', got {mode!r}")
         from .stats import linear_qr_statistics
-        qs = linear_qr_statistics(prob.model, prob.cfg, ds, cached_rows=True)   # no recompile on a repeat
+        qs = linear_qr_statistics(prob.model, prob.cfg, ds, cached_rows=True,   # no recompile on a repeat
+                                  derived=getattr(prob, "derived", None))
         ls = None if mode == "joint" else np.array([float(getattr(theta, f"log_sigma_{q}")) for q in "EFV"])
         return ard_qr_stats(qs, ls)
+    if getattr(prob, "derived", None) is not None:
+        raise ValueError("derived rows enter the ARD QR solver only (ard_solver qr, columns 'linear')")
     if columns == "joint":
         st = _joint_statistics_jit(theta, prob.spec, prob.model, prob.ind, prob.cfg, ds, ROWS_EDGE_BUDGET)
         if mode == "joint":
@@ -426,10 +429,16 @@ def _stage_hypers(cfg, ev, theta, start, stage, names, log=print):
     return h, v, info
 
 
-def _holdout_posterior(cfg, data, prob, theta, configs, body_col, ell, h0=None, stage="fit-subset", log=print):
+def _holdout_posterior(cfg, data, prob, theta, configs, body_col, ell, h0=None, stage="fit-subset", log=print,
+                       idx=None):
     """A hold-out posterior on the training subset `configs` with its own shape (PRESS jackknife R, the
     legacy sandwich Q, or none for ard_variance "kappa" / the "mixed" ablation).  h0: the evidence fit's
-    start (default the prior's).  Returns (post, h, logev, info, K, h_names)."""
+    start (default the prior's).  idx: the training positions of `configs`, which pick their derived rows
+    (prob.derived).  Returns (post, h, logev, info, K, h_names)."""
+    if getattr(prob, "derived", None) is not None:
+        if idx is None:
+            raise ValueError("a hold-out posterior with derived rows needs the subset's training positions")
+        prob = prob._replace(derived=prob.derived.subset(idx))
     from ..uq.clusters import cluster_labels, row_clusters
     from .data import build_dataset
     from .jackknife import press_scores, shape_factor
@@ -445,7 +454,8 @@ def _holdout_posterior(cfg, data, prob, theta, configs, body_col, ell, h0=None, 
     if cfg.ard_variance == "sandwich" and cfg._score_source == "fit":
         if cfg._shape_variant == "press":
             rc, K = row_clusters(ds, configs, ell, groups=cluster_labels(configs, cfg.ard_cluster_by))
-            Gs, _ = press_scores(post, prob, ds, rc, K, ev.sigmas(h), mode=cfg.ard_press, rows_fn=gp["rows_fn"])
+            Gs, _ = press_scores(post, prob, ds, rc, K, ev.sigmas(h), mode=cfg.ard_press, rows_fn=gp["rows_fn"],
+                                 derived=getattr(prob, "derived", None))
             post = post._replace(R=shape_factor(post, Gs, cfg.ard_shape_tau))
         else:
             Gs = sandwich_scores(post, prob, ds, ev.sigmas(h))
@@ -519,7 +529,7 @@ def run_ard_stage(cfg, data, built, theta, log=print, full_stats=None):
     # 2. P_fit and its own shape
     ds_val = build_dataset(val, data.meta, data.E0, cfg.batch, pack=cfg.pack_mode, log=log)
     post_fit, h_fit, v_fit, info_fit, K_fit, names = _holdout_posterior(
-        cfg, data, prob, theta, fit_, body_col, ell, log=log)
+        cfg, data, prob, theta, fit_, body_col, ell, log=log, idx=fit_idx)
 
     # 3. T_val errors (and, unless "mixed", the scores' shape) from P_fit
     E = _val_atoms(post_fit, prob, ds_val, r1=r1, shape=(source == "fit"), rows_fn=gp["rows_fn"])
@@ -537,7 +547,8 @@ def run_ard_stage(cfg, data, built, theta, log=print, full_stats=None):
         fit2 = [fit_[i] for i in fit2_loc]
         n_fit2 = len(fit2)
         post_fit2, _, _, _, _, _ = _holdout_posterior(cfg, data, prob, theta, fit2, body_col, ell, h0=h_fit,
-                                                      stage="fit-subset-2", log=log)
+                                                      stage="fit-subset-2", log=log,
+                                                      idx=np.asarray(fit_idx)[fit2_loc])
         E2 = _val_atoms(post_fit2, prob, ds_val, shape=True, rows_fn=gp["rows_fn"])
         del post_fit2                      # as P_fit: freed before the refit
 
@@ -570,7 +581,7 @@ def run_ard_stage(cfg, data, built, theta, log=print, full_stats=None):
                 log(f"ARD: PRESS over {K} jackknife clusters (grouped by {cfg.ard_cluster_by!r}; "
                     f"{len(spanning_clusters(rc))} span batches)")
             Gf, lev = press_scores(post, prob, data.ds_train, rc, K, ev.sigmas(h), mode=cfg.ard_press,
-                                   rows_fn=gp["rows_fn"])
+                                   rows_fn=gp["rows_fn"], derived=getattr(prob, "derived", None))
             post = post._replace(R=shape_factor(post, Gf, cfg.ard_shape_tau))
         else:
             # Q is a float64 device array (sandwich_factor): its per-batch consumers call jnp.asarray on

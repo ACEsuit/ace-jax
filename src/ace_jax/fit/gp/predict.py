@@ -291,7 +291,10 @@ def _train_stats(theta, prob, ds_train, stats):
         return stats(theta)
     if uses_qr(prob):
         from ..stats import linear_qr_statistics
-        return linear_qr_statistics(prob.model, prob.cfg, ds_train, row_dtype=getattr(prob, "row_dtype", "float64"))
+        return linear_qr_statistics(prob.model, prob.cfg, ds_train, row_dtype=getattr(prob, "row_dtype", "float64"),
+                                    derived=getattr(prob, "derived", None))
+    if getattr(prob, "derived", None) is not None:
+        raise ValueError("derived rows enter the QR statistics only")
     return sufficient_statistics(theta, prob.spec, prob.model, prob.ind, prob.cfg, ds_train)
 
 

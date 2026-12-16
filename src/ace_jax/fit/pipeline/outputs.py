@@ -102,6 +102,18 @@ def write_outputs(res, out, layout=("run",), argv=None, save_model=True, model_d
         np.save(out / f"draws_{rung}.npy", dr)
     if "nuts" in res.rungs.info:
         _dump(out / "nuts_summary.json", res.rungs.info["nuts"])
+    des = getattr(b.prob, "derived", None)
+    if des is not None:                                 # the derived rows' residuals per group, served mean
+        from ..derived import group_report
+        coef = [("ard", res.ard.posterior.mean)] if res.ard is not None else \
+            [("map", v[0]) for v in (res.posteriors or {}).values() if v is not None][:1]
+        rep = {k: group_report(des.group, des.w, des.y - des.P @ np.asarray(c, float)) for k, c in coef}
+        _dump(out / "derived.json", {"file": str(cfg.derived), "n_rows": int(len(des.y)), "residuals": rep})
+        for k, r in rep.items():
+            log(f"derived rows ({k} mean): " + "; ".join(
+                f"{g} n {v['n']} bias {v['bias']:+.4f} rms {v['rms']:.4f} eV" for g, v in r.items()))
+        if not rep:
+            log("derived rows: no stored posterior mean to report their residuals with")
     if "run" in layout:
         if d.perm is not None:
             np.save(out / "split_perm.npy", d.perm)

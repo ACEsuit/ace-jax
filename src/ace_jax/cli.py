@@ -160,6 +160,9 @@ def _add_fit_args(p):
                    help="ard: jackknife clusters -- configurations sharing the value of info[KEY] form one cluster "
                         "(e.g. an MD run id); 'runs' detects runs (same config_type, size and cell, consecutive). "
                         "Default: each configuration (split by --ard-cluster-size)")
+    p.add_argument("--derived", default=None, metavar="ROWS.json",
+                   help="derived rows (ace_jax.fit.derived): fixed combinations of training energies fitted as extra "
+                        "energy rows, e.g. defect - bulk differences; needs --train (ids index the training file)")
     p.add_argument("--ard-press", choices=["exact", "block"], default="exact",
                    help="ard: PRESS correction of the jackknife scores (exact: per-cluster solve; block: block approximation)")
     p.add_argument("--ard-transfer", choices=["exponent", "sqrt", "none"], default="exponent",
@@ -246,7 +249,7 @@ def _fit_config(a):
         n_draws=a.n_draws, vi_steps=a.vi_steps, nuts_warmup=a.nuts_warmup, nuts_samples=a.nuts_samples,
         nuts_chains=a.nuts_chains, uq=a.uq, ard_mode=a.ard_mode, ard_variance=a.ard_variance, ard_val_frac=a.ard_val_frac,
         ard_force_shape=a.force_shape, ard_coverage=a.ard_coverage, ard_groups=a.ard_groups,
-        ard_cluster_size=a.ard_cluster_size, ard_cluster_by=a.ard_cluster_by, ard_press=a.ard_press, ard_n_min=a.ard_n_min,
+        ard_cluster_size=a.ard_cluster_size, ard_cluster_by=a.ard_cluster_by, derived=a.derived, ard_press=a.ard_press, ard_n_min=a.ard_n_min,
         ard_transfer=a.ard_transfer, ard_support=not a.no_ard_support, ard_solver=a.ard_solver,
         ard_cond_max=a.ard_cond_max, ard_allow_degenerate=a.ard_allow_degenerate, ard_prior=a.ard_prior,
         ard_support_features=a.ard_support_features,

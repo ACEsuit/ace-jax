@@ -108,6 +108,7 @@ over a file's `basis:`, `--train` over its `data:` (each logged as an override).
 | E0 from data, not the model | `--e0 lsq` (default `model`): fitted jointly with the readout (wide prior around a least-squares start; isolated atoms pin their species); `--e0 prefit` fixes the least-squares E0 first (POPS always does; ARD fits E0 jointly under `--e0 lsq`, as BLR) |
 | Stress labels (MACE, ASE, DFT codes) | `--stress-key stress` (virial = −stress × volume for periodic configs without a virial label; also on `aj eval`) |
 | Plain least squares, no prior (teaching: shows overfitting) | `--solver lstsq` (no evidence, no UQ: zero predictive variance; weights from `--weights`) |
+| Fit energy differences (defect formation, phase differences) | `--derived rows.json` (**needs `--train`**; linear arm, `--uq blr`/`ard`, QR solver, float64, one device): fixed combinations sum_k c_k E_k of training energies as extra energy rows, weight default the `of` config's w_E; one-body terms must cancel unless `allow_e0`; writes `derived.json` (per-group residuals). Build files with `ace_jax.fit.derived` (`write_rows`, `knn_reference`, `difference_rows`, `intercept_rows`). Page: `docs/user/howto/derived-rows.md` |
 | Out-of-distribution check | `--ood ood.xyz` (writes `metrics_ood.csv`) |
 
 - **Learned radials: `aj fit --learn-radial`.** Learns the tensor radials before

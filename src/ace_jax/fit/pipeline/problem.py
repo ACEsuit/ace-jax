@@ -33,7 +33,7 @@ class Built(NamedTuple):
     prob: object; gpcfg: object; X: object; S: object; s_floor: object; timings: dict
 
 
-def build_problem(cfg, d):
+def build_problem(cfg, d, log=print):
     t = time.time()
     meta = d.meta
     r0 = cfg.r0 if cfg.r0 is not None else d.r0
@@ -68,4 +68,7 @@ def build_problem(cfg, d):
                        jnp.asarray(prior_diagonal(d.z, meta, d.source)), default_prior(r0),
                        e0_prec=_e0_prec(d, els) if cfg.joint_e0 else None, lml_solver=cfg.lml_solver,
                        row_dtype=cfg.row_precision)
+    if getattr(d, "derived", None) is not None:     # the derived rows on the fitted model: one pass
+        from ..derived import derived_design
+        prob = prob._replace(derived=derived_design(prob.model, prob.cfg, d.ds_train, d.derived, log=log))
     return Built(prob, gpcfg, X, S, s_floor, {"inducing": time.time() - t})
