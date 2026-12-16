@@ -75,6 +75,14 @@
   rule and the selection rule. Its sha256 is recorded in `reweight.json`, with the full history of each
   set. `aj reweight export DIR SET:i --out RUN2` writes the model of one iterate.
 
+- **Uncertainty of a reweighted fit (`aj reweight export DIR SET:i --out RUN2 --uq ard`).** The export runs
+  the ARD stage of `aj fit --uq ard` on the iterate's own rows: the virial weights of its `V_<type>` groups
+  and its derived rows, at their multipliers. The run's hyperparameters stay fixed (`ard_prior fixed`), so
+  the posterior mean is the iterate (checked to 1e-8 in the fit's metric) and the shape factor in
+  `posterior.npz` is the jackknife of the reweighted fit. The jackknife clusters are whole configurations
+  by default (`--ard-cluster-size`), or `--ard-cluster-by KEY|runs`. Other `--ard-*` options of `aj fit`
+  are accepted.
+
 - **Exact leave-one-cluster-out refits under changing weights (Python).** `fit.linear.refit.LeaveClusterOut`
   gives the full fit and every refit without one cluster when some rows change weight between solves, as
   in iteratively reweighted fits. Rows that do not change are factorised once. A cluster with many rows

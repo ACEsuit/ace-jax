@@ -91,3 +91,15 @@ increases too much.
 `reweight.json` records the plan's sha256, the full history of each set and
 the selected iterations. `aj reweight export` writes the model of one
 iteration as a run directory.
+
+To get the uncertainty of an iteration, add `--uq ard` to the export:
+
+```bash
+aj reweight export rw SET:3 --out fit_set3 --uq ard
+```
+
+The export then writes `posterior.npz`, as `aj fit --uq ard` does. The
+posterior uses the rows of that iteration, with their weights. It keeps the
+hyperparameters of the finished run, so its mean is the coefficients of the
+iteration. Each jackknife cluster is one whole training configuration. Use
+`--ard-cluster-by` to group configurations, for example by MD run.

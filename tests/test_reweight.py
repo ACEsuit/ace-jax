@@ -253,6 +253,32 @@ def test_aj_reweight_end_to_end(tmp_path, capsys):
     rec = json.loads((tmp_path / "it1" / "reweight_export.json").read_text())
     assert rec["spec"] == "irls:1" and rec["plan_sha256"] == res["plan_sha256"]
     load(tmp_path / "it1" / "model.npz")
+    # export with the ARD stage at the run's hyperparameters: its posterior mean is the iterate
+    mult = res["sets"]["irls"]["history"][1]["mult"]
+    assert main(["reweight", "export", str(out), "irls:1", "--out", str(tmp_path / "it1u"), "--uq", "ard",
+                 "--ard-val-frac", "0.3", "--ard-transfer", "none"]) == 0
+    rec = json.loads((tmp_path / "it1u" / "reweight_export.json").read_text())
+    u = rec["uq"]
+    assert u["fit_metric"] <= 1e-8 and u["options"]["ard_prior"] == "fixed"
+    assert u["options"]["ard_cluster_size"] == float("inf") and u["options"]["ard_val_frac"] == 0.3
+    assert u["multipliers"] == {"E_bt": mult.get("E_bt", 0.0), "V_bt": mult.get("V_bt", 1.0)}
+    assert u["clusters"] == len(cs)                  # one jackknife cluster per training configuration
+    from ace_jax.uq.ard import ARDPosterior
+    post = ARDPosterior.load(tmp_path / "it1u" / "posterior.npz")
+    assert post.R is not None and np.isfinite(np.asarray(post.R)).all()
+    np.testing.assert_array_equal(np.load(tmp_path / "it1u" / "model.npz")["WB"], z1["WB"])
+    assert (tmp_path / "it1u" / "ard.json").exists()
+    # sequential (the default) and joint mode are the same posterior at the fixed prior
+    assert u["options"]["ard_mode"] == "sequential"
+    assert main(["reweight", "export", str(out), "irls:1", "--out", str(tmp_path / "it1j"), "--uq", "ard",
+                 "--ard-val-frac", "0.3", "--ard-transfer", "none", "--ard-mode", "joint"]) == 0
+    pj = ARDPosterior.load(tmp_path / "it1j" / "posterior.npz")
+    Rs, Rj = np.asarray(post.R, np.float64), np.asarray(pj.R, np.float64)
+    np.testing.assert_allclose(Rj @ Rj.T, Rs @ Rs.T, rtol=0, atol=1e-8 * np.abs(Rs @ Rs.T).max())
+    np.testing.assert_allclose(pj.mean, post.mean, rtol=0, atol=1e-8 * np.abs(post.mean).max())
+    from ace_jax.fit.reweight import uq_config
+    with pytest.raises(ValueError, match="ard_prior 'fixed'"):
+        uq_config(None, {"ard_prior": "fit"})
     with pytest.raises(ValueError, match="unknown sets"):
         main(["reweight", str(run), "--derived", str(tmp_path / "rows.json"), "--plan", str(tmp_path / "plan.json"),
               "--out", str(out), "--only", "nope"])
