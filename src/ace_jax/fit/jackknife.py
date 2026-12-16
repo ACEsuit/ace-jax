@@ -51,6 +51,33 @@ def _with_derived(out, derived, slot, ids, sig):
     return Pw[o], yw[o], k[o], blk[o]
 
 
+def fit_batches(prob, ds, clusters, sig, rows_fn=None, derived=None):
+    """Per batch of ds, `_batch_rows` of its E/F/V rows whitened at the noise scales sig (E, F, V) with
+    clusters[i] their cluster ids, and the derived rows (`derived.DerivedDesign` over ds's configurations)
+    of the configurations in that batch, each in its configuration's energy cluster: the rows of
+    `press_scores` and `leave_cluster_out`.  rows_fn: the joint (ard-gp) rows, default the linear rows."""
+    from .rows import chunked_rows_fn
+    rows = chunked_rows_fn(prob.model, prob.cfg) if rows_fn is None else rows_fn
+    if derived is not None and len(derived.y):
+        if rows_fn is not None:
+            raise ValueError("derived rows are linear-arm rows: not with the joint (ard-gp) rows")
+        from .derived import config_slots
+        b, s = config_slots(ds)
+        if len(derived.cluster_cfg) and derived.cluster_cfg.max() >= len(b):
+            raise ValueError(f"derived rows of configuration {derived.cluster_cfg.max()}, but ds has {len(b)}")
+        db, ds_ = b[derived.cluster_cfg], s[derived.cluster_cfg]
+    else:
+        derived = None
+    for i in range(ds.n_batches):
+        bt = jax.tree.map(lambda a, i=i: a[i], ds)
+        out = _batch_rows(rows(bt), bt, clusters[i], sig)
+        if derived is not None and np.any(db == i):
+            m = db == i
+            out = _with_derived(out, derived._replace(**{f: getattr(derived, f)[m] for f in derived._fields}),
+                                ds_[m], clusters[i], sig)
+        yield out
+
+
 def press_scores(post, prob, ds, clusters, K, sig, mode="exact", rows_fn=None, max_span_gib=16.0, derived=None):
     """`uq.jackknife.press_scores_rows` of the E/F/V rows of ds, whitened at the noise scales sig (E, F, V),
     with clusters[i] the cluster ids of batch i's rows (`uq.clusters.row_clusters`):
@@ -68,29 +95,7 @@ def press_scores(post, prob, ds, clusters, K, sig, mode="exact", rows_fn=None, m
     g~_k = R0^T L z (M = 0: the diagonal D, evaluated as before).
     derived (`derived.DerivedDesign` over ds's configurations): its rows join their configuration's energy
     cluster, in that configuration's batch, so they add no spanning cluster."""
-    from .rows import chunked_rows_fn
-    rows = chunked_rows_fn(prob.model, prob.cfg) if rows_fn is None else rows_fn
-    if derived is not None and len(derived.y):
-        if rows_fn is not None:
-            raise ValueError("derived rows are linear-arm rows: not with the joint (ard-gp) rows")
-        from .derived import config_slots
-        b, s = config_slots(ds)
-        if len(derived.cluster_cfg) and derived.cluster_cfg.max() >= len(b):
-            raise ValueError(f"derived rows of configuration {derived.cluster_cfg.max()}, but ds has {len(b)}")
-        db, ds_ = b[derived.cluster_cfg], s[derived.cluster_cfg]
-    else:
-        derived = None
-
-    def batches():
-        for i in range(ds.n_batches):
-            bt = jax.tree.map(lambda a, i=i: a[i], ds)
-            out = _batch_rows(rows(bt), bt, clusters[i], sig)
-            if derived is not None and np.any(db == i):
-                m = db == i
-                out = _with_derived(out, derived._replace(**{f: getattr(derived, f)[m] for f in derived._fields}),
-                                    ds_[m], clusters[i], sig)
-            yield out
-    return press_scores_rows(post, batches(), K, mode, span=spanning_clusters(clusters), max_span_gib=max_span_gib)
+    return press_scores_rows(post, fit_batches(prob, ds, clusters, sig, rows_fn, derived), K, mode, span=spanning_clusters(clusters), max_span_gib=max_span_gib)
 
 
 def committee_coefs(R, dinv, cfg):
@@ -146,3 +151,46 @@ def committee_shape(model, cfg, batch, R, dinv, node_chunk=None):
     CB, CP = committee_coefs(R, dinv, cfg)
     P = committee_forces(model, cfg, batch, CB, CP, node_chunk)
     return np.asarray(jnp.einsum("nar,nbr->nab", P, P))
+
+
+def leave_cluster_out(post, prob, ds, clusters, sig, n_var=None, complement_below=2000, derived=None, **kw):
+    """`fit.linear.refit.LeaveClusterOut` of an ARD posterior's fit, in its prior-scaled coordinates u = R0 theta:
+    the fixed rows are the E/F/V rows of ds whitened at the noise scales sig (`fit_batches`: the rows and
+    clusters of `press_scores`), derived rows (a `fit.derived.DerivedDesign`) with their configurations'
+    clusters as there, and the prior rows diag(sqrt(lambda)) (`uq.ard.scaled_prior`).  clusters: row_clusters'
+    per-batch ids.  Variable rows are then given, and theta returned, in the original coordinates.
+
+    A cluster goes by complement when its fixed rows plus n_var[k] variable rows plus 2 exceed L, or every
+    cluster does when L < complement_below (each factor is then small); otherwise by Woodbury.  Its rows are
+    held as rows until they reach that size, then merged into a factor as further batches come.
+    kw: LeaveClusterOut's (check, directory, max_gib, log).  Linear arm only (not ard-gp)."""
+    from ..uq.ard import scaled_prior
+    from .linear.refit import Factor, LeaveClusterOut
+    lam = scaled_prior(post)
+    root = post.prior_root
+    L = len(lam)
+    n_var = dict(n_var or {})
+
+    def big(k, m):
+        return L < complement_below or m + n_var.get(k, 0) + 2 > L
+    acc = {}                                  # k -> Factor, or a list of (P, y) while small
+    for out in fit_batches(prob, ds, clusters, sig, derived=derived):
+        P, y, kid = np.asarray(root.rows(jnp.asarray(out[0]))), np.asarray(out[1]), np.asarray(out[2])
+        ids, starts = np.unique(kid, return_index=True)
+        for k, a, b in zip(ids.tolist(), starts, np.r_[starts[1:], len(kid)]):
+            cur = acc.get(k, [])
+            if isinstance(cur, list):
+                cur = cur + [(P[a:b], y[a:b])]
+                if big(k, sum(len(t) for _, t in cur)):
+                    f = Factor.empty(L)
+                    for Pc, yc in cur:
+                        f = f.add(Pc, yc)
+                    cur = f
+            else:
+                cur = cur.add(P[a:b], y[a:b])
+            acc[k] = cur
+    leaves = {k: v for k, v in acc.items() if not isinstance(v, list)}
+    small = {k: (np.concatenate([p for p, _ in v]), np.concatenate([t for _, t in v]))
+             for k, v in acc.items() if isinstance(v, list)}
+    base = Factor.empty(L).add(np.diag(np.sqrt(lam)), np.zeros(L))
+    return LeaveClusterOut(base, leaves, small, root=root, **kw)

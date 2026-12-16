@@ -450,3 +450,51 @@ def test_atom_shape_chunked(ard_setup, monkeypatch):
     # kappa branch (no R / Q) chunked too
     post = post._replace(R=None, Q=None)
     np.testing.assert_allclose(post.atom_shape(Fr, chunk=3), post.atom_shape(Fr, chunk=N), rtol=1e-12, atol=1e-300)
+
+
+@pytest.fixture(scope="module")
+def ard_qr_setup(tiny_linear_problem):
+    """ard_setup's posterior from the QR solver (the one --uq ard uses): its mean and factor carry ~1e-12 of
+    max|c|, where the Cholesky one carries ~1e-8 (cond(A) ~ 7e11)."""
+    from ace_jax.eval import highest_precision
+    from ace_jax.fit.ard import ARDEvidence, ard_posterior, ard_statistics, body_order_columns
+    from ace_jax.fit.hypers import default_prior
+    prob, ds = tiny_linear_problem
+    theta = default_prior(2.35).mu
+    meta = {"nnll": [[None] * o for o in _orders(prob)], "n_B": prob.cfg.n_B, "n_pair": prob.cfg.n_pair,
+            "NZ": prob.cfg.NZ, "rcut": prob.cfg.rcut, "elements": [14]}
+    with highest_precision():
+        ev = ARDEvidence(ard_statistics(theta, prob, ds, "joint", solver="qr"), np.asarray(prob.gamma),
+                         body_order_columns(meta, prob.cfg))
+        h = ev.h0(theta)
+        post = ard_posterior(ev, h, 2.0, meta)
+    return prob, ds, ev, h, post
+
+
+@pytest.mark.parametrize("groups", [False, True])
+def test_leave_cluster_out_equals_press_scores(ard_qr_setup, groups):
+    """fit.linear.refit through jackknife.leave_cluster_out: the full fit is post.mean, and with no variable
+    rows theta - theta_(-k) = A^-1 g~_k from press_scores to 1e-10 of max|c| (measured 4e-12) for every
+    cluster, on both routes (every cluster by complement; every cluster by Woodbury but the checked one),
+    and with group clusters that span batches (their rows accumulated over batches)."""
+    from jax.scipy.linalg import cho_solve
+    from ace_jax.fit.jackknife import leave_cluster_out, press_scores
+    from ace_jax.uq.clusters import row_clusters
+    prob, ds, ev, h, post = ard_qr_setup
+    sig = ev.sigmas(h)
+    rc, K = row_clusters(ds, None, float("inf"), groups=_groups_across_batches(ds) if groups else None)
+    G, _ = press_scores(post, prob, ds, rc, K, sig)
+    dinv = np.asarray(post.dinv)[:, None]                 # A^-1 = D^-1 S^-1 D^-1
+    AinvG = dinv * np.asarray(cho_solve((jnp.asarray(post.chol), True), jnp.asarray(dinv * G)))
+    c = np.asarray(post.mean)
+    tol = 1e-10 * np.abs(c).max()
+    for below, want in ((10 ** 9, "complement"), (0, "woodbury")):
+        lco = leave_cluster_out(post, prob, ds, rc, sig, complement_below=below, check=1, log=lambda *a: None)
+        assert lco.clusters == list(range(K))
+        assert {lco.route(k) for k in range(K)} == {want}
+        fit = lco.solve()
+        np.testing.assert_allclose(fit[0], c, rtol=0, atol=tol)
+        for k in range(K):
+            np.testing.assert_allclose(fit[0] - lco.without(k, fit=fit), AinvG[:, k], rtol=0, atol=tol)
+        if want == "woodbury":
+            assert max(lco.check_routes().values()) < 1e-8
