@@ -398,6 +398,28 @@ def test_load_configs_group_key(tmp_path):
         load_configs(str(f), group_key="no_such_key")
 
 
+def test_shape_factor_keeps_the_tail_when_k_exceeds_l(ard_setup):
+    """tau = 1 with K > L is exact in every direction, including the ones holding < 1e-12 of sum sigma^2: a
+    prediction along them keeps its variance (the tail was truncated before, losing up to ~50% of an energy
+    row's sigma on a real fit)."""
+    from ace_jax.fit.jackknife import shape_factor
+    _, _, _, _, post = ard_setup
+    L = len(post.mean)
+    post = post._replace(chol=jnp.eye(L), dinv=np.ones(L), root=None)       # Q~ = G - g-bar
+    rng = np.random.default_rng(0)
+    U, _ = np.linalg.qr(rng.normal(size=(L, L)))
+    V, _ = np.linalg.qr(rng.normal(size=(3 * L, L)))
+    V -= V.mean(0)                                   # centred columns: Q~ = U diag(s) V^T exactly
+    s = np.logspace(0, -9, L)
+    G = U @ np.diag(s) @ V.T
+    Qt = G - G.mean(1, keepdims=True)
+    R = np.asarray(shape_factor(post, G))
+    assert R.shape == (L, L)
+    x = U[:, -3:].T + 1e-12 * rng.normal(size=(3, L))   # predictions along the smallest directions
+    np.testing.assert_allclose(np.linalg.norm(x @ R, axis=1), np.linalg.norm(x @ Qt, axis=1), rtol=1e-6)
+    assert np.asarray(shape_factor(post, G, tau=0.9)).shape[1] < L
+
+
 def test_shape_factor_zero_spread_gives_zero_column(ard_setup):
     """K = 1 (or all-zero scores) centre to zero: R is a single zero column for any tau."""
     from ace_jax.fit.jackknife import shape_factor

@@ -266,6 +266,7 @@ def test_aj_reweight_end_to_end(tmp_path, capsys):
     from ace_jax.uq.ard import ARDPosterior
     post = ARDPosterior.load(tmp_path / "it1u" / "posterior.npz")
     assert post.R is not None and np.isfinite(np.asarray(post.R)).all()
+    assert np.load(tmp_path / "it1u" / "posterior.npz")["R"].dtype == np.float64     # not the served float32
     np.testing.assert_array_equal(np.load(tmp_path / "it1u" / "model.npz")["WB"], z1["WB"])
     assert (tmp_path / "it1u" / "ard.json").exists()
     # sequential (the default) and joint mode are the same posterior at the fixed prior

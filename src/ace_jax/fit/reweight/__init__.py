@@ -224,8 +224,11 @@ def export(out, spec, dest, config, uq=None, ard=None, log=print):
     np.savez(dest / "model.npz", **linear_arrays_from_mean(R.data.z, R.data.E0, pcfg, theta))
     shutil.copy(pathlib.Path(res["run"]) / "theta_map.json", dest / "theta_map.json")
     if ard_res is not None:
-        from ..pipeline.outputs import _write_ard
-        _write_ard(dest, ard_res)
+        from ...uq.conformal import json_safe
+        # float64, not the served default float32: a prediction's sigma along the data-determined directions is
+        # a cancellation in R (energy rows: float32 storage moved sigma by ~1% median, up to ~50%)
+        ard_res.posterior.save(dest / "posterior.npz", dtype=np.float64)
+        _write_json(dest / "ard.json", json_safe(ard_res.report))
     _write_json(dest / "reweight_export.json", {**rec, "reweight": str(out.resolve()), "run": res["run"],
                                                  "plan_sha256": res["plan_sha256"], "derived": res.get("derived"),
                                                  "derived_sha256": res.get("derived_sha256"),

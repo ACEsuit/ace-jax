@@ -54,6 +54,13 @@
 
 ### Fixed
 
+- **The jackknife shape factor of an ARD posterior is exact when there are more clusters than coefficients.**
+  `shape_factor` (tau 1, the default) kept only the singular directions that hold all but 1e-12 of the total
+  variance. The dropped directions are the ones the data fix best, and predictions lie along them: on a
+  real fit the energy-row sigma changed by 2% at the median and up to 40%. It now keeps every column of
+  the factor (at most L). `--ard-shape-tau` below 1 still truncates. Posteriors written by `aj fit --uq ard`
+  with more jackknife clusters than coefficients change; refit to get the exact shape.
+
 - **Hamiltonian models on a GPU: some off-site blocks were wrong for some sizes of structure.** The block
   prediction on a GPU gave some blocks a wrong bond environment when the number of atoms of an element and
   their number of bonds had particular values. The affected blocks were wrong by electron-volts. Predictions on a CPU were correct. The cause was the batched loop over atoms in the compiled
@@ -79,7 +86,8 @@
   the ARD stage of `aj fit --uq ard` on the iterate's own rows: the virial weights of its `V_<type>` groups
   and its derived rows, at their multipliers. The run's hyperparameters stay fixed (`ard_prior fixed`), so
   the posterior mean is the iterate (checked to 1e-8 in the fit's metric) and the shape factor in
-  `posterior.npz` is the jackknife of the reweighted fit. The jackknife clusters are whole configurations
+  `posterior.npz` is the jackknife of the reweighted fit, stored in float64 (`aj fit` stores float32, which is
+  enough for force uncertainties but not for energy-like predictions). The jackknife clusters are whole configurations
   by default (`--ard-cluster-size`), or `--ard-cluster-by KEY|runs`. Other `--ard-*` options of `aj fit`
   are accepted.
 

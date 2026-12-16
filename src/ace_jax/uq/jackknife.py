@@ -22,9 +22,12 @@ def _solve_sym(M, b):
 
 
 def shape_factor(post, G, tau=1.0):
-    """R with R R^T = Q~ Q~^T, Q~ = S^-1 D^-1 (G - g-bar).  R = Q~ when K <= L and tau = 1, else
-    U_r Sigma_r of the thin SVD with r the smallest rank holding >= tau of sum sigma^2.  Centred scores
-    with no spread (K = 1, or all zero) give a single zero column, (L, 1), for every tau."""
+    """R with R R^T = Q~ Q~^T, Q~ = S^-1 D^-1 (G - g-bar).  tau = 1: R = Q~ when K <= L, else U Sigma of
+    the thin SVD with every column (L).  tau < 1: U_r Sigma_r with r the smallest rank holding >= tau of
+    sum sigma^2.  tau = 1 keeps the tail: directions holding < 1e-12 of sum sigma^2 (the data-determined
+    ones; sigma spans ~16 decades under ARD) still carry up to ~40% of an energy prediction's sigma (a silicon
+    fit, 224 coefficients, 2227 clusters), so dropping them is not exact.  Centred scores with no spread (K = 1, or all zero)
+    give a single zero column, (L, 1), for every tau."""
     Lc = jnp.asarray(post.chol, jnp.float64)
     G = jnp.asarray(G, jnp.float64)
     Qt = cho_solve((Lc, True), post.prior_root.dual(G - G.mean(1, keepdims=True)))
@@ -34,7 +37,9 @@ def shape_factor(post, G, tau=1.0):
     e = np.cumsum(np.asarray(s) ** 2)
     if e[-1] == 0:                                   # no spread (K = 1, or all-zero scores): one zero column
         return jnp.zeros((Qt.shape[0], 1), jnp.float64)
-    r = int(np.searchsorted(e / e[-1], min(tau, 1.0) - 1e-12) + 1)
+    if tau >= 1.0:
+        return U * s[None, :]
+    r = int(np.searchsorted(e / e[-1], tau - 1e-12) + 1)
     return U[:, :r] * s[None, :r]
 
 
