@@ -257,3 +257,50 @@ def test_heavy_derived_row_pulls_the_fit(tmp_path):
         arr = res.preds.arrays["test/map"]
         r[k] = abs(float((C @ (arr["E"] - arr["E_mean"]))[0]))
     assert r["on"] < 0.1 * r["off"], r
+
+
+def test_leave_cluster_out_with_derived_rows_fixed_or_variable(tiny_linear_problem):
+    """Derived rows as fixed rows (`leave_cluster_out(derived=)`) give press_scores(derived=)'s refits; the
+    same rows given as variable rows to the refits of the fit without them give the same refits (how a
+    reweighting driver passes them), on both routes."""
+    import jax.numpy as jnp
+    from jax.scipy.linalg import cho_solve
+    from ace_jax.eval import highest_precision
+    from ace_jax.fit.ard import ARDEvidence, ard_posterior, ard_statistics, body_order_columns
+    from ace_jax.fit.hypers import default_prior
+    from ace_jax.fit.jackknife import leave_cluster_out, press_scores
+    from ace_jax.uq.clusters import row_clusters
+    prob, ds = tiny_linear_problem
+    dr, des = _derived(prob, ds)
+    pd = prob._replace(derived=des)
+    theta = default_prior(2.35).mu
+    meta = {"nnll": [[None] * o for o in _orders(prob)], "n_B": prob.cfg.n_B, "n_pair": prob.cfg.n_pair,
+            "NZ": prob.cfg.NZ, "rcut": prob.cfg.rcut, "elements": [14]}
+    with highest_precision():
+        ev = ARDEvidence(ard_statistics(theta, pd, ds, "joint", solver="qr"), np.asarray(prob.gamma),
+                         body_order_columns(meta, prob.cfg))
+        h = ev.h0(theta)
+        post = ard_posterior(ev, h, 2.0, meta)
+    sig = ev.sigmas(h)
+    rc, K = row_clusters(ds, None, float("inf"))
+    G, _ = press_scores(post, prob, ds, rc, K, sig, derived=des)
+    dinv = np.asarray(post.dinv)[:, None]
+    AinvG = dinv * np.asarray(cho_solve((jnp.asarray(post.chol), True), jnp.asarray(dinv * G)))
+    c = np.asarray(post.mean)
+    tol = 1e-10 * np.abs(c).max()
+    eid = np.concatenate([np.asarray(rc[i]["E"])[np.flatnonzero(np.asarray(ds.cfg_mask[i]))]
+                          for i in range(ds.n_batches)])
+    w = des.w / sig[0]
+    U, t, cl = des.P * w[:, None], des.y * w, eid[des.cluster_cfg]
+    quiet = lambda *a: None
+    for below in (10 ** 9, 0):
+        fixed = leave_cluster_out(post, prob, ds, rc, sig, complement_below=below, derived=des, check=0, log=quiet)
+        var = leave_cluster_out(post, prob, ds, rc, sig, complement_below=below, check=0, log=quiet)
+        ff, fv = fixed.solve(), var.solve(U, t)
+        np.testing.assert_allclose(ff[0], c, rtol=0, atol=tol)
+        np.testing.assert_allclose(fv[0], c, rtol=0, atol=tol)
+        for k in range(K):
+            a = fixed.without(k, fit=ff)
+            np.testing.assert_allclose(c - a, AinvG[:, k], rtol=0, atol=tol)
+            np.testing.assert_allclose(var.without(k, U, t, cl, fit=fv), a, rtol=0, atol=tol)
+    assert set(cl.tolist()) <= set(range(K)) and len(set(cl.tolist())) == 2

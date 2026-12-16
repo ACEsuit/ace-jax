@@ -65,6 +65,14 @@
 
 ### Added
 
+- **Exact leave-one-cluster-out refits under changing weights (Python).** `fit.linear.refit.LeaveClusterOut`
+  gives the full fit and every refit without one cluster when some rows change weight between solves, as
+  in iteratively reweighted fits. Rows that do not change are factorised once. A cluster with many rows
+  keeps the factor of all the other fixed rows. A small cluster uses a Woodbury update of the full fit.
+  Neither route forms or subtracts a Gram matrix, so the refits stay accurate under an ARD prior.
+  `fit.jackknife.leave_cluster_out(post, prob, ds, clusters, sig)` builds it for an ARD fit. With no
+  changing rows it gives the same refits as `press_scores`.
+
 - **Derived rows: fit energy differences (`aj fit --derived rows.json`).** A derived row is a fixed linear
   combination of training energies, sum_k c_k E_k, fitted as one more energy row with its own weight and a
   group name: defect - bulk differences, formation energies, phase energy differences. The rows enter the

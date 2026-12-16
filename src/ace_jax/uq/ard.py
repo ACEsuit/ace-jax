@@ -708,6 +708,19 @@ def ard_posterior(ev, h, kappa, meta, theta=None):
                         float(kappa), np.asarray(h, float), ev.groups, ev.body_col, keep, **gp)
 
 
+def scaled_prior(post):
+    """lambda (L,): an ARD posterior's prior precisions in its prior-scaled coordinates (S = R0^-T A R0^-1 =
+    R0^-T M R0^-1 + diag(lambda)): exp(a_g) for body-order group g (h's trailing entries), 1 on the joint-E0
+    columns, as `_ev_parts` builds them.  The linear arm's posterior only (an ard-gp one has GP columns)."""
+    if post.root is not None:
+        raise ValueError("scaled_prior: the linear arm's posterior only (not ard-gp)")
+    groups = np.asarray(post.groups)
+    h = np.asarray(post.h, np.float64)
+    body = np.asarray(post.body_col)
+    a = np.concatenate([np.exp(h[len(h) - len(groups):]), [1.0]])
+    return a[np.where(body == E0_GROUP, len(groups), np.searchsorted(groups, body))]
+
+
 def sandwich_factor(post, G):
     """Q = S^-1 G~ (L, n_cfg), so that phi A^-1 M A^-1 phi^T = ||Q^T (D^-1 phi)||^2.  A float64 device
     array: its consumers (misspec_var_rows, per batch) use it there, no host round trip."""
