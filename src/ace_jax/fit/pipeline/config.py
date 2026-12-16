@@ -95,6 +95,8 @@ class FitConfig:
     ard_groups: str = "distortion"       # "distortion" (8 groups: d bands x [z = z*]) | "none" (2)
     ard_cluster_size: float = 3.0        # sandwich block side, x r_cut (inf: whole configurations)
     ard_press: str = "exact"             # "exact" | "block" PRESS correction of the jackknife scores
+    ard_cluster_by: str | None = None    # jackknife clusters: an info key (configs sharing its value form one
+                                         # cluster, e.g. an MD run), "runs" (uq.clusters.detect_runs), None: per config
     ard_shape_tau: float = 1.0           # fraction of sum sigma^2 kept in the shape factor R
     ard_transfer: str = "exponent"       # hold-out -> served scale: "exponent" (per-fit beta) | "sqrt" | "none"
     ard_n_min: int = 20                  # groups with fewer T_val configurations borrow a neighbour's scales
@@ -191,6 +193,8 @@ class FitConfig:
                 raise ValueError(f"ard_coverage must be in (0, 1), got {self.ard_coverage}")
             if self.ard_n_min < 1:
                 raise ValueError(f"ard_n_min must be >= 1, got {self.ard_n_min}")
+            if self.ard_cluster_by is not None and self.ard_press == "block":
+                raise ValueError("ard_cluster_by needs ard_press='exact': a group of configurations spans batches")
             if not self.ard_cluster_size > 0:
                 raise ValueError(f"ard_cluster_size must be > 0 (inf: whole configurations), got {self.ard_cluster_size}")
             if not 0.0 < self.ard_shape_tau <= 1.0:

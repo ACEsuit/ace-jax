@@ -149,6 +149,8 @@ def load_fit_data(cfg, *, data=None, train=None, test=None, ood=None, log=print)
         raise ValueError("pass exactly one of data= (split) or train= (+ test=)")
     keys = dict(energy_key=cfg.energy_key, force_key=cfg.force_key, virial_key=cfg.virial_key,
                 stress_key=cfg.stress_key)
+    if cfg.ard_cluster_by not in (None, "runs"):
+        keys["group_key"] = cfg.ard_cluster_by
     if cfg.factors:
         keys["factors"] = cfg.factors
     if cfg.sigma_type:

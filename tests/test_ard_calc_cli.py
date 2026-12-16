@@ -687,3 +687,28 @@ def test_cli_fit_and_eval_ard_gp(ard_gp_fit, tmp_path):
     rows = read_extxyz(tmp_path / "p.xyz")
     assert len(rows) == 3 and all(r.arrays["ace_forces_std"].shape == (len(r.numbers),) for r in rows)
     assert all(float(r.arrays["ace_forces_std"].max()) > 0 for r in rows[1:])
+
+
+def test_fit_ard_cluster_by_runs_end_to_end(tmp_path, capsys):
+    """--ard-cluster-by runs: the flag reaches the config and fit.yaml, run clusters span batches at 4
+    configs per batch, and the ARD stage completes; with --ard-press block it is refused."""
+    import yaml
+    from ace_jax.cli import _fit_config, _parse, main
+    from ace_jax.fit.data import load_configs
+    from ace_jax.uq.clusters import detect_runs
+    labels = detect_runs(load_configs(str(XYZ), energy_key="dft_energy", force_key="dft_force", virial_key="dft_virial")[:30])
+    assert len(set(labels)) < len(labels)                   # the fixture has multi-frame runs to group
+    out = tmp_path / "r"
+    common = ["fit", "--model", str(FIXTURE_DIR / "si_fitted.npz"), "--data", str(XYZ), "--ntrain", "30",
+              "--ntest", "8", "--energy-key", "dft_energy", "--force-key", "dft_force", "--virial-key",
+              "dft_virial", "--m-per-species", "0", "--uq", "ard", "--opt", "lbfgs", "--map-steps", "5",
+              "--configs-per-batch", "4", "--r0", "2.35", "--ard-cluster-by", "runs"]
+    assert main([*common, "--out", str(out)]) == 0
+    import re
+    m = re.search(r"PRESS over (\d+) jackknife clusters \(grouped by 'runs'; (\d+) span batches\)", capsys.readouterr().out)
+    assert m and 0 < int(m.group(2)) and int(m.group(1)) < 30
+    d = yaml.safe_load((out / "fit.yaml").read_text())
+    assert d["ard_cluster_by"] == "runs"
+    assert _fit_config(_parse(["fit", "--config", str(out / "fit.yaml")])).ard_cluster_by == "runs"
+    with pytest.raises((ValueError, SystemExit)):
+        main([*common, "--ard-press", "block", "--out", str(tmp_path / "b")])

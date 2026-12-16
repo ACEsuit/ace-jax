@@ -26,7 +26,14 @@ def _batch_rows(r, bt, ids, sig):
     return P[live] * w[live, None], y[live] * w[live], k[live], blk[live]
 
 
-def press_scores(post, prob, ds, clusters, K, sig, mode="exact", rows_fn=None):
+def spanning_clusters(clusters):
+    """Ids of the clusters whose rows come in more than one batch of `clusters` (row_clusters' layout)."""
+    seen = [np.unique(np.concatenate([np.asarray(a).ravel() for a in b.values()])) for b in clusters]
+    ids, n = np.unique(np.concatenate([s[s >= 0] for s in seen] or [np.zeros(0, np.int64)]), return_counts=True)
+    return ids[n > 1]
+
+
+def press_scores(post, prob, ds, clusters, K, sig, mode="exact", rows_fn=None, max_span_gib=16.0):
     """`uq.jackknife.press_scores_rows` of the E/F/V rows of ds, whitened at the noise scales sig (E, F, V),
     with clusters[i] the cluster ids of batch i's rows (`uq.clusters.row_clusters`):
     G (L, K) with g~_k = Psi_k^T (I - H_kk)^-1 rho_k (rho_k = y~_k - Psi_k c), and lambda_max(H_kk).
@@ -35,7 +42,9 @@ def press_scores(post, prob, ds, clusters, K, sig, mode="exact", rows_fn=None):
     L x L form: S_k = L (I - W W^T) L^T, so g~_k = L (I - W W^T)^-1 W rho_k / dinv), or "block"
     (block-diagonal approximation of I - H_kk over E rows, per-atom F triples and per-config V sextets).
     Only the stored Cholesky factor is used (S is never formed).  Clusters are processed batch by batch,
-    so memory scales with one batch's rows; a cluster must not span batches (row_clusters guarantees it).
+    so memory scales with one batch's rows.  A cluster whose rows come in several batches (a group of
+    configurations, `row_clusters(groups=...)`) is accumulated over them in the push-through form, one
+    (L, L) accumulator each (press_scores_rows; max_span_gib caps their total).
     rows_fn (ard.rows_fn_for): the joint rows [B | k(B, B_M)] of an ard-gp posterior; default the linear
     rows.  The prior root R0 (post.prior_root) stands in for D: W = L^-1 (Psi_k R0^-1)^T and, push-through,
     g~_k = R0^T L z (M = 0: the diagonal D, evaluated as before)."""
@@ -46,7 +55,7 @@ def press_scores(post, prob, ds, clusters, K, sig, mode="exact", rows_fn=None):
         for i in range(ds.n_batches):
             bt = jax.tree.map(lambda a, i=i: a[i], ds)
             yield _batch_rows(rows(bt), bt, clusters[i], sig)
-    return press_scores_rows(post, batches(), K, mode)
+    return press_scores_rows(post, batches(), K, mode, span=spanning_clusters(clusters), max_span_gib=max_span_gib)
 
 
 def committee_coefs(R, dinv, cfg):

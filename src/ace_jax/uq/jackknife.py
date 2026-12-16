@@ -82,12 +82,18 @@ def truncate_shape_factor(R, tau):
     return U[:, :k] * s[None, :k]
 
 
-def press_scores_rows(post, batches, K, mode="exact"):
+def press_scores_rows(post, batches, K, mode="exact", span=None, max_span_gib=16.0):
     """G (L, K) with g~_k = Psi_k^T (I - H_kk)^-1 rho_k (rho_k = y~_k - Psi_k c), and lambda_max(H_kk), for
     the K clusters of any rows.  batches: an iterable of (Psi (n, L), y~ (n,), cluster (n,), block (n,)), the
     whitened rows and targets of the live rows of one batch (weights and noise scales applied), sorted by
     cluster id; block ids group rows for mode "block" (a potential fit: an energy row, an atom's 3 force
-    rows, a configuration's 6 virial rows).  A cluster must not span batches.
+    rows, a configuration's 6 virial rows).  A cluster may span batches only if it is listed in `span` (ids
+    of clusters whose rows come in more than one batch, e.g. a whole MD run; `fit.jackknife.press_scores`
+    finds them); any other cluster seen in a second batch is an error.  A spanning cluster takes the
+    push-through form with its quantities summed over its batches, M = sum_b W_b W_b^T and
+    v = sum_b W_b rho_b, then g~_k = R0^T L (I - M)^-1 v and lambda_max(H_kk) = lambda_max(M): the same
+    arithmetic as mode "pushthrough" on its stacked rows, for one (L, L) accumulator per spanning cluster
+    held until the end (an error above max_span_gib in total).  Mode "block" does not take them.
 
     mode: "exact" (n_k x n_k solve of I - W^T W; push-through when n_k > L), "pushthrough" (always the
     L x L form: S_k = L (I - W W^T) L^T, so g~_k = L (I - W W^T)^-1 W rho_k / dinv), or "block"
@@ -101,17 +107,30 @@ def press_scores_rows(post, batches, K, mode="exact"):
     c = np.asarray(post.mean, np.float64)
     L = len(c)
     G, lev = np.zeros((L, K)), np.zeros(K)
+    span = np.unique(np.asarray([] if span is None else span, np.int64))
+    if len(span) and mode == "block":
+        raise ValueError(f"press_scores: mode 'block' does not take clusters that span batches "
+                         f"({len(span)} do); use mode 'exact'")
+    gib = len(span) * L * L * 8 / 2 ** 30
+    if gib > max_span_gib:
+        raise ValueError(f"press_scores: {len(span)} clusters span batches; their (L, L) accumulators at L = {L} "
+                         f"need {gib:.1f} GiB > max_span_gib = {max_span_gib}")
+    acc = {int(k): [np.zeros((L, L)), np.zeros(L)] for k in span}
     done = np.zeros(K, bool)
     for P, y, k, blk in batches:
         ids, starts = np.unique(k, return_index=True)
-        if done[ids].any():
-            raise ValueError(f"press_scores: cluster {int(ids[done[ids]][0])} spans batches")
+        again = done[ids] & ~np.isin(ids, span)
+        if again.any():
+            raise ValueError(f"press_scores: cluster {int(ids[again][0])} spans batches")
         done[ids] = True
         for kk, a, b in zip(ids, starts, np.r_[starts[1:], len(k)]):
             Pk, bk = P[a:b], blk[a:b]
             rho = y[a:b] - Pk @ c
             W = np.asarray(solve_triangular(Lj, jnp.asarray(root.rows(Pk)).T, lower=True))         # (L, n_k)
-            if mode == "pushthrough" or (mode == "exact" and len(Pk) > L):
+            if int(kk) in acc:
+                acc[int(kk)][0] += W @ W.T
+                acc[int(kk)][1] += W @ rho
+            elif mode == "pushthrough" or (mode == "exact" and len(Pk) > L):
                 z, lev[kk] = _solve_sym(np.eye(L) - W @ W.T, W @ rho)
                 G[:, kk] = np.asarray(root.lift(Lj @ jnp.asarray(z)))
             elif mode == "block":
@@ -125,4 +144,7 @@ def press_scores_rows(post, batches, K, mode="exact"):
             else:
                 zr, lev[kk] = _solve_sym(np.eye(len(Pk)) - W.T @ W, rho)
                 G[:, kk] = Pk.T @ zr
+    for kk, (M, v) in acc.items():
+        z, lev[kk] = _solve_sym(np.eye(L) - M, v)
+        G[:, kk] = np.asarray(root.lift(Lj @ jnp.asarray(z)))
     return G, lev
