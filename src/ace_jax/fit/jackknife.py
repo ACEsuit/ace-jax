@@ -51,11 +51,12 @@ def _with_derived(out, derived, slot, ids, sig):
     return Pw[o], yw[o], k[o], blk[o]
 
 
-def fit_batches(prob, ds, clusters, sig, rows_fn=None, derived=None):
+def fit_batches(prob, ds, clusters, sig, rows_fn=None, derived=None, tap=None):
     """Per batch of ds, `_batch_rows` of its E/F/V rows whitened at the noise scales sig (E, F, V) with
     clusters[i] their cluster ids, and the derived rows (`derived.DerivedDesign` over ds's configurations)
     of the configurations in that batch, each in its configuration's energy cluster: the rows of
-    `press_scores` and `leave_cluster_out`.  rows_fn: the joint (ard-gp) rows, default the linear rows."""
+    `press_scores` and `leave_cluster_out`.  rows_fn: the joint (ard-gp) rows, default the linear rows.
+    tap(i, bt, r): called with each batch, its raw rows first (a caller collecting other rows in the same pass)."""
     from .rows import chunked_rows_fn
     rows = chunked_rows_fn(prob.model, prob.cfg) if rows_fn is None else rows_fn
     if derived is not None and len(derived.y):
@@ -70,7 +71,10 @@ def fit_batches(prob, ds, clusters, sig, rows_fn=None, derived=None):
         derived = None
     for i in range(ds.n_batches):
         bt = jax.tree.map(lambda a, i=i: a[i], ds)
-        out = _batch_rows(rows(bt), bt, clusters[i], sig)
+        r = rows(bt)
+        if tap is not None:
+            tap(i, bt, r)
+        out = _batch_rows(r, bt, clusters[i], sig)
         if derived is not None and np.any(db == i):
             m = db == i
             out = _with_derived(out, derived._replace(**{f: getattr(derived, f)[m] for f in derived._fields}),
@@ -153,28 +157,37 @@ def committee_shape(model, cfg, batch, R, dinv, node_chunk=None):
     return np.asarray(jnp.einsum("nar,nbr->nab", P, P))
 
 
-def leave_cluster_out(post, prob, ds, clusters, sig, n_var=None, complement_below=2000, derived=None, **kw):
+def leave_cluster_out(post, prob, ds, clusters, sig, n_var=None, complement_below=2000, derived=None, rest=None,
+                      **kw):
     """`fit.linear.refit.LeaveClusterOut` of an ARD posterior's fit, in its prior-scaled coordinates u = R0 theta:
     the fixed rows are the E/F/V rows of ds whitened at the noise scales sig (`fit_batches`: the rows and
     clusters of `press_scores`), derived rows (a `fit.derived.DerivedDesign`) with their configurations'
     clusters as there, and the prior rows diag(sqrt(lambda)) (`uq.ard.scaled_prior`).  clusters: row_clusters'
     per-batch ids.  Variable rows are then given, and theta returned, in the original coordinates.
+    Linear arm only (not ard-gp).  The rest as `leave_cluster_out_rows`."""
+    from ..uq.ard import scaled_prior
+    return leave_cluster_out_rows(scaled_prior(post), post.prior_root, fit_batches(prob, ds, clusters, sig, derived=derived),
+                                  n_var, complement_below, rest, **kw)
+
+
+def leave_cluster_out_rows(lam, root, batches, n_var=None, complement_below=2000, rest=None, **kw):
+    """`fit.linear.refit.LeaveClusterOut` of the prior rows diag(sqrt(lam)) and the whitened rows of `batches`
+    (`fit_batches`' (P, y, cluster, block) per batch), in the coordinates u = R0 theta of `root` (a PriorRoot:
+    rows enter as P R0^-1, theta = R0^-1 u; lam is the prior precision in those coordinates).
 
     A cluster goes by complement when its fixed rows plus n_var[k] variable rows plus 2 exceed L, or every
     cluster does when L < complement_below (each factor is then small); otherwise by Woodbury.  Its rows are
-    held as rows until they reach that size, then merged into a factor as further batches come.
-    kw: LeaveClusterOut's (check, directory, max_gib, log).  Linear arm only (not ard-gp)."""
-    from ..uq.ard import scaled_prior
+    held as rows until they reach that size, then merged into a factor as further batches come.  rest: a
+    cluster id whose rows are never left out: they join the base factor.
+    kw: LeaveClusterOut's (check, directory, max_gib, log)."""
     from .linear.refit import Factor, LeaveClusterOut
-    lam = scaled_prior(post)
-    root = post.prior_root
     L = len(lam)
     n_var = dict(n_var or {})
 
     def big(k, m):
-        return L < complement_below or m + n_var.get(k, 0) + 2 > L
+        return k == rest or L < complement_below or m + n_var.get(k, 0) + 2 > L
     acc = {}                                  # k -> Factor, or a list of (P, y) while small
-    for out in fit_batches(prob, ds, clusters, sig, derived=derived):
+    for out in batches:
         P, y, kid = np.asarray(root.rows(jnp.asarray(out[0]))), np.asarray(out[1]), np.asarray(out[2])
         ids, starts = np.unique(kid, return_index=True)
         for k, a, b in zip(ids.tolist(), starts, np.r_[starts[1:], len(kid)]):
@@ -189,8 +202,10 @@ def leave_cluster_out(post, prob, ds, clusters, sig, n_var=None, complement_belo
             else:
                 cur = cur.add(P[a:b], y[a:b])
             acc[k] = cur
+    base = Factor.empty(L).add(np.diag(np.sqrt(np.asarray(lam, np.float64))), np.zeros(L))
+    if rest is not None and rest in acc:
+        base = base.merge(acc.pop(rest))
     leaves = {k: v for k, v in acc.items() if not isinstance(v, list)}
     small = {k: (np.concatenate([p for p, _ in v]), np.concatenate([t for _, t in v]))
              for k, v in acc.items() if isinstance(v, list)}
-    base = Factor.empty(L).add(np.diag(np.sqrt(lam)), np.zeros(L))
     return LeaveClusterOut(base, leaves, small, root=root, **kw)

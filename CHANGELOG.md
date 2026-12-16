@@ -65,6 +65,16 @@
 
 ### Added
 
+- **Reweight groups of rows of a finished fit (`aj reweight RUN --derived rows.json --plan plan.json`).**
+  The command starts from a finished linear `aj fit` run and keeps its hyperparameters. It changes the
+  weights of groups of rows by iteratively reweighted least squares: derived-row groups, and the virial
+  rows of one config_type (`V_<type>`). Each iteration refits without each validation fold exactly
+  (`LeaveClusterOut`): the folds are the runs of the reweighted configurations (`--cluster-by runs` or an
+  info key). A guard of other training configurations (`--n-guard`, default 200) stops the weights when
+  their held-out E or F error grows too much. A plan file gives the sets, the tolerances, the stopping
+  rule and the selection rule. Its sha256 is recorded in `reweight.json`, with the full history of each
+  set. `aj reweight export DIR SET:i --out RUN2` writes the model of one iterate.
+
 - **Exact leave-one-cluster-out refits under changing weights (Python).** `fit.linear.refit.LeaveClusterOut`
   gives the full fit and every refit without one cluster when some rows change weight between solves, as
   in iteratively reweighted fits. Rows that do not change are factorised once. A cluster with many rows
