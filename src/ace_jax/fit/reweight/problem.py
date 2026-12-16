@@ -18,12 +18,9 @@ Validation folds (clusters)
 
 The fit is in the coordinates u = Lambda^(1/2) theta of the run's diagonal prior Lambda, so the prior rows
 are the identity; theta comes back in the original ones."""
-import contextlib
 import dataclasses
-import io
 import json
 import pathlib
-import shlex
 from collections.abc import Callable
 from typing import NamedTuple
 
@@ -72,10 +69,10 @@ class Run(NamedTuple):
     lam: np.ndarray                # (L,) prior precisions
 
 
-def load_run(run, log=print, build=True):
-    """The finished `aj fit` run directory `run` (fit.yaml or cmd.txt, theta_map.json): its parsed options, FitConfig,
-    FitData and (build) Problem, hyperparameters, noise scales and prior precisions.  Linear arm only."""
-    from ... import cli
+def load_run(run, config, log=print, build=True):
+    """The finished `aj fit` run directory `run` (theta_map.json, and what `config` reads): its parsed options,
+    FitConfig, FitData and (build) Problem, hyperparameters, noise scales and prior precisions.  config(run)
+    -> (args, FitConfig): `cli.run_config` (the run's fit.yaml, or a cmd.txt).  Linear arm only."""
     from ..hypers import Hypers
     from ..objective import linear_prior_diag, log_sigmas
     from ..pipeline import load_fit_data
@@ -83,17 +80,7 @@ def load_run(run, log=print, build=True):
     run = pathlib.Path(run)
     if not jax.config.jax_enable_x64:
         raise RuntimeError("reweighting needs float64: jax.config.update('jax_enable_x64', True)")
-    if (run / "fit.yaml").exists():                      # the resolved run file aj fit writes
-        argv = ["fit", "--config", str(run / "fit.yaml"), "--out", str(run)]
-    elif (run / "cmd.txt").exists():                     # a command line recorded by a driver script
-        argv = shlex.split((run / "cmd.txt").read_text().strip())[1:]
-        if "--out" in argv:
-            argv[argv.index("--out") + 1] = str(run)      # never written: only parsed
-    else:
-        raise FileNotFoundError(f"{run}: no fit.yaml (or cmd.txt): not an aj fit run directory")
-    with contextlib.redirect_stdout(io.StringIO()):     # _parse prints a line per flag over the file
-        args = cli._parse(argv)
-    cfg = cli._fit_config(args)
+    args, cfg = config(run)
     if cfg.arm == "gp":
         raise ValueError(f"{run}: reweighting needs a linear-arm fit (--m-per-species 0)")
     data = load_fit_data(cfg, train=args.train, test=args.test, log=log)

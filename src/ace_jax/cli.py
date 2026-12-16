@@ -1096,14 +1096,71 @@ def _parser():
     from .ham import cli as ham_cli
     ham_cli.add_parser(sub)
     ham_cli.density_add_parser(sub)
-    from .fit import reweight as reweight_cli
-    reweight_cli.add_parser(sub)
+    _reweight_parser(sub)
     con = sub.add_parser("basis", help="author a new ACE basis: a frozen model (seeded radial init) saved as .npz")
     add_basis_args(con, fit=False)
     con.add_argument("--out", required=True)
     con.add_argument("--config", default=None,
                      help="a fit.yaml: its `basis:` block (and `seed`); command-line flags override it")
     return top
+
+
+def _reweight_parser(sub):
+    p = sub.add_parser("reweight", help="reweight groups of rows of a finished linear fit by IRLS with exact "
+                                        "leave-one-fold-out stopping (aj reweight export DIR SET:i --out RUN2 "
+                                        "writes an iterate's model)")
+    p.add_argument("run", help="the finished aj fit run directory (fit.yaml, theta_map.json)")
+    p.add_argument("--derived", required=True, help="derived rows file (aj fit --derived format) of the groups")
+    p.add_argument("--plan", required=True, help="plan JSON: rule, sets, optional groups")
+    p.add_argument("--out", required=True)
+    p.add_argument("--only", default="", help="comma-separated set names (default: every set)")
+    p.add_argument("--cluster-by", default="runs",
+                   help="validation folds of the target configurations: 'runs' (detected MD runs) or an info key")
+    p.add_argument("--n-guard", type=int, default=None, help="guard configurations (default 200)")
+    p.add_argument("--run-block", type=int, default=10,
+                   help="frames per fold for variable-cell trajectories under --cluster-by runs")
+    p.add_argument("--factors-dir", default=None,
+                   help="memory-map the leave-out factors in this directory instead of holding them in memory")
+    p.add_argument("--max-gib", type=float, default=None, help="refuse when the leave-out factors need more")
+    e = sub.add_parser("reweight-export", help="(aj reweight export) a run directory with the model of a "
+                                               "reweighting iterate")
+    e.add_argument("dir", help="the aj reweight output directory")
+    e.add_argument("spec", help="SET:i, SET (its primary selection) or benchmark")
+    e.add_argument("--out", required=True)
+
+
+def cmd_reweight(a):
+    from .fit.reweight import export, reweight
+    if a.cmd == "reweight-export":
+        export(a.dir, a.spec, a.out, run_config)
+        return
+    import time
+    t0 = time.time()
+
+    def log(*s):
+        print(f"[{time.time() - t0:7.0f} s]", *s, flush=True)
+    reweight(a.run, a.derived, a.plan, a.out, run_config, only=a.only.split(","), cluster_by=a.cluster_by, n_guard=a.n_guard,
+             block=a.run_block, factors_dir=a.factors_dir, max_gib=a.max_gib, log=log)
+
+
+def run_config(run):
+    """(args, FitConfig) of a finished `aj fit` run directory: its fit.yaml (the resolved run), or a cmd.txt
+    (a command line a driver script recorded).  The output directory is only parsed, never written."""
+    import contextlib
+    import io
+    import shlex
+    run = pathlib.Path(run)
+    if (run / "fit.yaml").exists():
+        argv = ["fit", "--config", str(run / "fit.yaml"), "--out", str(run)]
+    elif (run / "cmd.txt").exists():
+        argv = shlex.split((run / "cmd.txt").read_text().strip())[1:]
+        if "--out" in argv:
+            argv[argv.index("--out") + 1] = str(run)
+    else:
+        raise FileNotFoundError(f"{run}: no fit.yaml (or cmd.txt): not an aj fit run directory")
+    with contextlib.redirect_stdout(io.StringIO()):     # _parse prints a line per flag over the file
+        args = _parse(argv)
+    return args, _fit_config(args)
 
 
 def _config_path(argv):
@@ -1193,13 +1250,12 @@ def main(argv=None):
     import sys
 
     from .basis.coupling import BasisUnavailable
-    from .fit import reweight as reweight_cli
     from .ham import cli as ham_cli
     a = _parse(argv)
     try:
         {"eval": cmd_eval, "basis": cmd_basis, "calibrate": cmd_calibrate, "export": cmd_export,
          "native": cmd_native, "ham": ham_cli.run, "density": ham_cli.density_run,
-         "reweight": reweight_cli.run, "reweight-export": reweight_cli.run}.get(a.cmd, run)(a)
+         "reweight": cmd_reweight, "reweight-export": cmd_reweight}.get(a.cmd, run)(a)
     except (BasisUnavailable, UsageError, ham_cli.UsageError) as e:       # a user-facing condition, not a crash
         print(f"aj {a.cmd}: error: {e}", file=sys.stderr)
         raise SystemExit(2) from None

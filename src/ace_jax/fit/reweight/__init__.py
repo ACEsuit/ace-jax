@@ -34,10 +34,11 @@ def read_plan(path):
     return plan, raw, hashlib.sha256(raw).hexdigest()
 
 
-def reweight(run, derived, plan_path, out, only=(), cluster_by="runs", n_guard=None, block=10,
+def reweight(run, derived, plan_path, out, config, only=(), cluster_by="runs", n_guard=None, block=10,
              factors_dir=None, max_gib=None, log=print):
     """Run the sets of plan_path (all, or `only`) on the finished run `run` with the derived rows file
-    `derived`; results in `out` (module docstring).  Returns the result dict."""
+    `derived`; results in `out` (module docstring).  config: run -> (args, FitConfig), `cli.run_config`.
+    Returns the result dict."""
     from ..derived import file_sha256, read_rows
     from .engine import Engine, specs_from
     from .problem import N_GUARD, build_problem, load_run
@@ -51,7 +52,7 @@ def reweight(run, derived, plan_path, out, only=(), cluster_by="runs", n_guard=N
     sets = [s for s in plan["sets"] if not only or s["name"] in only]
     (out / "plan.json").write_bytes(raw)
     log(f"plan {plan_path} sha256 {sha[:16]}; sets {[s['name'] for s in sets]}")
-    R = load_run(run, log=log)
+    R = load_run(run, config, log=log)
     rows = read_rows(derived, R.data.train, train=R.args.train)
     eng_opt = plan.get("engine", {})
     group_names = sorted({g for s in plan["sets"] for g in s["groups"]})
@@ -70,9 +71,8 @@ def reweight(run, derived, plan_path, out, only=(), cluster_by="runs", n_guard=N
     res = json.loads(res_f.read_text()) if res_f.exists() else {}
     if res and res.get("plan_sha256") != sha:
         raise ValueError(f"{res_f} holds results of another plan (sha256 {res['plan_sha256'][:16]}): use a new --out")
-    from ... import __version__
     res.update({"plan_sha256": sha, "run": str(pathlib.Path(run).resolve()), "derived": str(pathlib.Path(derived).resolve()),
-                "derived_sha256": file_sha256(derived), "ace_jax": __version__,
+                "derived_sha256": file_sha256(derived), "ace_jax": _version(),
                 "extra": P.extra, "data": plan.get("data", {}), "groups": [list(g) for g in P.groups],
                 "benchmark": {k: v for k, v in be.items() if k != "theta"}})
     res.setdefault("sets", {})
@@ -83,6 +83,14 @@ def reweight(run, derived, plan_path, out, only=(), cluster_by="runs", n_guard=N
         _write_json(res_f, res)
     log("done")
     return res
+
+
+def _version():
+    from importlib import metadata
+    try:
+        return metadata.version("ace-jax")
+    except metadata.PackageNotFoundError:
+        return "0+unknown"
 
 
 def _write_json(path, obj):
@@ -110,7 +118,7 @@ def iterate_theta(out, spec):
                                                      "S": h["S"], "G": h["G"]}
 
 
-def export(out, spec, dest, log=print):
+def export(out, spec, dest, config, log=print):
     """A run directory `dest` for an iterate of a reweight output `out`: model.npz (the run's model with the
     iterate's coefficients), theta_map.json (the run's hyperparameters, unchanged) and reweight_export.json."""
     import shutil
@@ -119,7 +127,7 @@ def export(out, spec, dest, log=print):
     out, dest = pathlib.Path(out), pathlib.Path(dest)
     res = json.loads((out / "reweight.json").read_text())
     theta, rec = iterate_theta(out, spec)
-    R = load_run(res["run"], log=log)
+    R = load_run(res["run"], config, log=log)
     why = model_file_blocked(R.cfg)
     if why is not None:
         raise ValueError(f"no model file for this run: {why}")
@@ -133,39 +141,3 @@ def export(out, spec, dest, log=print):
                                                  "time": time.strftime("%Y-%m-%dT%H:%M:%S")})
     log(f"exported {rec['spec']} of {out} to {dest / 'model.npz'}")
     return dest / "model.npz"
-
-
-def add_parser(sub):
-    p = sub.add_parser("reweight", help="reweight groups of rows of a finished linear fit by IRLS with exact "
-                                        "leave-one-fold-out stopping (aj reweight export DIR SET:i --out RUN2 "
-                                        "writes an iterate's model)")
-    p.add_argument("run", help="the finished aj fit run directory (fit.yaml, theta_map.json)")
-    p.add_argument("--derived", required=True, help="derived rows file (aj fit --derived format) of the groups")
-    p.add_argument("--plan", required=True, help="plan JSON: rule, sets, optional groups")
-    p.add_argument("--out", required=True)
-    p.add_argument("--only", default="", help="comma-separated set names (default: every set)")
-    p.add_argument("--cluster-by", default="runs",
-                   help="validation folds of the target configurations: 'runs' (detected MD runs) or an info key")
-    p.add_argument("--n-guard", type=int, default=None, help="guard configurations (default 200)")
-    p.add_argument("--run-block", type=int, default=10,
-                   help="frames per fold for variable-cell trajectories under --cluster-by runs")
-    p.add_argument("--factors-dir", default=None,
-                   help="memory-map the leave-out factors in this directory instead of holding them in memory")
-    p.add_argument("--max-gib", type=float, default=None, help="refuse when the leave-out factors need more")
-    e = sub.add_parser("reweight-export", help="(aj reweight export) a run directory with the model of a "
-                                               "reweighting iterate")
-    e.add_argument("dir", help="the aj reweight output directory")
-    e.add_argument("spec", help="SET:i, SET (its primary selection) or benchmark")
-    e.add_argument("--out", required=True)
-
-
-def run(a):
-    if a.cmd == "reweight-export":
-        export(a.dir, a.spec, a.out)
-        return
-    t0 = time.time()
-
-    def log(*s):
-        print(f"[{time.time() - t0:7.0f} s]", *s, flush=True)
-    reweight(a.run, a.derived, a.plan, a.out, only=a.only.split(","), cluster_by=a.cluster_by, n_guard=a.n_guard,
-             block=a.run_block, factors_dir=a.factors_dir, max_gib=a.max_gib, log=log)
