@@ -1096,6 +1096,8 @@ def _parser():
     from .ham import cli as ham_cli
     ham_cli.add_parser(sub)
     ham_cli.density_add_parser(sub)
+    from .fit import reweight as reweight_cli
+    reweight_cli.add_parser(sub)
     con = sub.add_parser("basis", help="author a new ACE basis: a frozen model (seeded radial init) saved as .npz")
     add_basis_args(con, fit=False)
     con.add_argument("--out", required=True)
@@ -1145,6 +1147,10 @@ def _parse(argv=None):
     top = _parser()
     subs = top._subparsers._group_actions[0].choices
     cmd = next((t for t in argv if not t.startswith("-")), None)
+    if cmd == "reweight" and argv[argv.index(cmd) + 1:argv.index(cmd) + 2] == ["export"]:
+        i = argv.index(cmd)                     # `aj reweight export ...` is the reweight-export parser
+        argv[i:i + 2] = ["reweight-export"]
+        cmd = "reweight-export"
     path = _config_path(argv) if cmd in ("fit", "basis") else None
     defaults = _apply_config(subs[cmd], cmd, path) if path else {}
     a = top.parse_args(argv)
@@ -1187,11 +1193,13 @@ def main(argv=None):
     import sys
 
     from .basis.coupling import BasisUnavailable
+    from .fit import reweight as reweight_cli
     from .ham import cli as ham_cli
     a = _parse(argv)
     try:
         {"eval": cmd_eval, "basis": cmd_basis, "calibrate": cmd_calibrate, "export": cmd_export,
-         "native": cmd_native, "ham": ham_cli.run, "density": ham_cli.density_run}.get(a.cmd, run)(a)
+         "native": cmd_native, "ham": ham_cli.run, "density": ham_cli.density_run,
+         "reweight": reweight_cli.run, "reweight-export": reweight_cli.run}.get(a.cmd, run)(a)
     except (BasisUnavailable, UsageError, ham_cli.UsageError) as e:       # a user-facing condition, not a crash
         print(f"aj {a.cmd}: error: {e}", file=sys.stderr)
         raise SystemExit(2) from None
