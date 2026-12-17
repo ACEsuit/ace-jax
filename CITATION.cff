@@ -123,6 +123,15 @@ references:
       - type: other
         value: "arXiv:2611.08678"
         description: arXiv preprint
+  - type: software
+    scope: "Cite if you use the C++ or CUDA kernels (ffi=True, aj export --ffi) or aj export --format symmetrix: the coupled form of the product basis and many of the GPU methods in the kernels come from Symmetrix's linear ACE pair style (symmetrix/ace) by Chuck Witt."
+    title: Symmetrix
+    authors:
+      - family-names: Witt
+        given-names: William C.
+        orcid: "https://orcid.org/0000-0002-1578-1888"
+      - name: Symmetrix developers
+    repository-code: "https://github.com/wcwitt/symmetrix"
   - type: article
     scope: "Cite if you use PACE .yace models (read, evaluate or write)."
     title: "Performant implementation of the atomic cluster expansion (PACE) and application to copper and silicon"

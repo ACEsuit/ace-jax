@@ -395,7 +395,8 @@ struct Site {
     return es;
   }
 
-  // The product basis in coupled form (eval/coupled.py; `ffi.coupled_plan`'s arrays in grp and ct): z = [A; X],
+  // The product basis in coupled form, after Chuck Witt's symmetrix/ace (Symmetrix's linear ACE pair style).
+  // eval/coupled.py; `ffi.coupled_plan`'s arrays in grp and ct: z = [A; X],
   // X = sum c A A, g = W z by block rows, E += lin . A + z . g / 2, dE/dA = lin + g_A + sum c g_X A into wA.
   void coupled(int64_t zc) {
     const int32_t *h = grp;

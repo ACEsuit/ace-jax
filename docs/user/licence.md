@@ -47,6 +47,12 @@ ace-jax uses the ACE software of [ACEsuit](https://github.com/ACEsuit):
 The PACE evaluator follows [pacemaker](https://github.com/ICAMS/python-ace)
 and ML-PACE. LAMMPS deployment uses [lammps-jax](https://github.com/abhijeetgangan/lammps-jax).
 
+The C++ and CUDA kernels calculate the product basis in coupled form. This
+form, and many of the GPU methods in the kernels, come from Chuck Witt's
+linear ACE pair style in [Symmetrix](https://github.com/wcwitt/symmetrix)
+(`symmetrix/ace`). Symmetrix also does the conversion for
+`aj export --format symmetrix`.
+
 ## Citing
 
 If you use ace-jax in published work, cite the atomic cluster expansion

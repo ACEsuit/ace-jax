@@ -103,6 +103,10 @@ the benchmarks. On silicon, it compares the accuracy and the cost of ace-jax
 with other interatomic potentials in LAMMPS. On a five-element alloy, it
 compares the speed of ace-jax with ML-PACE and MACE.
 
+The C++ and CUDA kernels calculate the product basis in coupled form. This
+form, and many of the GPU methods in the kernels, come from Chuck Witt's
+linear ACE pair style in [Symmetrix](https://github.com/wcwitt/symmetrix).
+
 ## Citing
 
 If you use ace-jax in published work, cite these papers:
