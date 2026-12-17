@@ -297,7 +297,8 @@ Hw = jax.jit(jax.vmap(hvp))(R, w, nl)          # (B, N, 3), float64
 | `"float64"` | All quantities are float64. | The reference, and GPUs with full float64 throughput |
 
 These are the values for a silicon slab of 3,360 atoms with a linear ACE
-model on an RTX A4500:
+model on an RTX A4500, with JAX 0.12.1 (with JAX 0.11.2 the mixed product
+uses 18 ms):
 
 | quantity | `"mixed"` | `"float64"` |
 |---|---|---|

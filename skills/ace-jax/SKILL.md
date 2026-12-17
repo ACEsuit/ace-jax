@@ -109,6 +109,7 @@ over a file's `basis:`, `--train` over its `data:` (each logged as an override).
 | Stress labels (MACE, ASE, DFT codes) | `--stress-key stress` (virial = −stress × volume for periodic configs without a virial label; also on `aj eval`) |
 | Plain least squares, no prior (teaching: shows overfitting) | `--solver lstsq` (no evidence, no UQ: zero predictive variance; weights from `--weights`) |
 | Fit energy differences (defect formation, phase differences) | `--derived rows.json` (**needs `--train`**; linear arm, `--uq blr`/`ard`, QR solver, float64, one device): fixed combinations sum_k c_k E_k of training energies as extra energy rows, weight default the `of` config's w_E; one-body terms must cancel unless `allow_e0`; writes `derived.json` (per-group residuals). Build files with `ace_jax.fit.derived` (`write_rows`, `knn_reference`, `difference_rows`, `intercept_rows`). Page: `docs/user/howto/derived-rows.md` |
+| Reweight groups of rows of a finished fit (IRLS with exact leave-one-run-out stopping) | `aj reweight RUN --derived rows.json --plan plan.json --out DIR [--only SET] [--cluster-by runs or KEY] [--n-guard 200] [--factors-dir D] [--max-gib G]`: linear runs only, hyperparameters fixed from RUN's theta_map.json; groups are derived-row groups and `V_<config_type>` (virial rows); plan = `rule` + `sets` [{name, groups, tol (number or `x<f>` of the benchmark), target bias/mean_abs/intercept, rows diff/zeroT, holdout, grid}]; writes `reweight.json` (per-set history, selections, plan sha256), `thetas_<set>.npy`. `aj reweight export DIR SET:i --out RUN2` writes that iterate's `model.npz` |
 | Out-of-distribution check | `--ood ood.xyz` (writes `metrics_ood.csv`) |
 
 - **Learned radials: `aj fit --learn-radial`.** Learns the tensor radials before
@@ -394,7 +395,7 @@ User page: `docs/user/howto/batch.md`; numbers: `docs/dev/batched-evaluation-res
   model (`calc.hvp_model(precision)`; the kernels have no second derivatives, so `ffi=True` calculators work:
   kernel for the trajectory, `hvp_fn` for the products). "mixed" (default): the model in float32 (radial table
   held as a cubic per interval, `ACEModel.spline_poly`) on float64 positions and edge vectors; "float64": all
-  float64. RTX A4500, 3,360-atom Si slab, linear ACE: 16 ms mixed, 51 ms float64, a float64 kernel
+  float64. RTX A4500, JAX 0.12.1, 3,360-atom Si slab, linear ACE: 16 ms mixed (18 ms with JAX 0.11.2), 51 ms float64, a float64 kernel
   force call 23 ms; H w within 4e-4 to 7e-4 of float64 (model-dependent: compare the two on your structure).
   `nb.energy_fn(nl, precision="mixed")` is the same model's energy (float64 gradient with float32 rounding: not
   for finite differences). Tests `tests/test_hvp.py`.

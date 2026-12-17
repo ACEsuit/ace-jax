@@ -74,12 +74,22 @@
   second derivatives. `precision="mixed"` (the default) calculates the model in float32 and keeps the positions,
   the bond vectors and the result in float64. `precision="float64"` is the reference. For a silicon slab of
   3,360 atoms with a linear ACE model on an RTX A4500, one product uses 16 ms in mixed precision
-  and 51 ms in float64 (one float64 force calculation of the CUDA kernel: 23 ms). The relative error of
+  and 51 ms in float64 (one float64 force calculation of the CUDA kernel: 23 ms). These times are with
+  JAX 0.12.1. With JAX 0.11.2 the mixed product uses 18 ms. The relative error of
   H w is 4e-4 to 7e-4. The error depends on the model: compare the two precisions on your structure. Also new:
   `BatchCalculator.hvp_fn`, `batch.hvp_fn(energy)`, `energy_fn(..., precision=)`,
   `ACECalculator.hvp_model(precision)`, and `ACEModel.spline_poly()`: the radial table as one cubic for each
   interval, the form in which a float32 table keeps the precision of its second derivative. User page:
   `docs/user/howto/batch.md`, 'Hessian-vector products'.
+- **Reweight groups of rows of a finished fit (`aj reweight RUN --derived rows.json --plan plan.json`).**
+  The command starts from a finished linear `aj fit` run and keeps its hyperparameters. It changes the
+  weights of groups of rows by iteratively reweighted least squares: derived-row groups, and the virial
+  rows of one config_type (`V_<type>`). Each iteration refits without each validation fold exactly
+  (`LeaveClusterOut`): the folds are the runs of the reweighted configurations (`--cluster-by runs` or an
+  info key). A guard of other training configurations (`--n-guard`, default 200) stops the weights when
+  their held-out E or F error grows too much. A plan file gives the sets, the tolerances, the stopping
+  rule and the selection rule. Its sha256 is recorded in `reweight.json`, with the full history of each
+  set. `aj reweight export DIR SET:i --out RUN2` writes the model of one iterate.
 
 - **Exact leave-one-cluster-out refits under changing weights (Python).** `fit.linear.refit.LeaveClusterOut`
   gives the full fit and every refit without one cluster when some rows change weight between solves, as

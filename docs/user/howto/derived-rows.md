@@ -65,3 +65,29 @@ evidence, MAP, posterior, `--uq ard` and its PRESS jackknife all see them.
 `--uq blr` or `ard`, `--lml-solver qr` or `svd`, float64 rows and one device.
 It is not available with `--learn-radial`, `--sigma-type` or `--solver
 lstsq`. These combinations are refused at validation.
+
+## Reweighting groups of rows
+
+`aj reweight` changes the weights of groups of rows after a fit. It keeps
+the hyperparameters of the finished run.
+
+1. Fit the benchmark model without the derived rows.
+2. Write the derived rows of the groups to reweight.
+3. Write a plan file: the sets of groups, their tolerances and the rules.
+4. Run the reweighting.
+
+```bash
+aj reweight fit --derived rows.json --plan plan.json --out rw
+aj reweight export rw SET:3 --out fit_set3
+```
+
+A group is a derived-row group, or the virial rows of one config_type
+(`V_<config_type>`). Each iteration multiplies the weight of each group by
+its error ratio to the power `gamma`. The command validates each iteration
+on folds of whole runs of the reweighted configurations. A guard of other
+training configurations stops the iterations when their validation error
+increases too much.
+
+`reweight.json` records the plan's sha256, the full history of each set and
+the selected iterations. `aj reweight export` writes the model of one
+iteration as a run directory.
