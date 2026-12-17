@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.8.0 (2026-12-17)
+
 ### Changed
 
 - **`aj eval` scores a Hamiltonian model without an overlap with the S of the data.** The eigenvalues of
