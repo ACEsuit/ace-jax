@@ -36,7 +36,7 @@ from .aa_dag import dag_contract
 from .harmonics import real_solid_harmonics, real_spherical_harmonics
 from .radial import (agnesi_normalized, env_ace1_poly1sr, env_poly1sr, env_poly2sx,  # noqa: F401  (re-exported)
                      poly_recursion, radial_one, rnl_basis_values, spline_eval, spline_eval_pairs, spline_local,
-                     tensor_radial)
+                     spline_poly, tensor_radial)
 
 # `load` / `build_model` hold A2B as sparse triplets only (`with_a2b_sparse`) when at most
 # this fraction of it is nonzero.  Every ACE coupling is far below it (0.025-1.9%: about
@@ -160,6 +160,9 @@ class ACEModel(EdgeSiteModel):
     rtab_grid: tuple = eqx.field(static=True, default=())    # (r_min, h, n) in r
     rtab_coefs: jax.Array = None                     # (NZ, NZ, ncoef, n_rnl + n_pair)
     blk_rtab_coefs: jax.Array = None                 # (NZ, NZ, ncoef, sum_l w_l + n_pair)
+    # The tables as a cubic per interval (`spline_poly`, `radial.spline_poly`): the form whose second
+    # derivatives keep float32 precision, for Hessian-vector products of a float32 model.
+    rtab_poly: bool = eqx.field(static=True, default=False)
     # The sparse A2B plan (`with_a2b_sparse`), int32 index arrays, None on a dense model.
     # a2b_srt (rows, cols, vidx): the triplets in (row, col) order, vidx indexing
     # a2b_vals, so B is one sorted segment_sum.  a2b_jac (src, vidx, ids): dB/dA as a
@@ -186,7 +189,7 @@ class ACEModel(EdgeSiteModel):
         """A radial table (`splinify.radial_table`) at r (E,): exact zeros from
         each pair's cutoff (the pair envelope's rcut) on."""
         x0, h, n = self.rtab_grid
-        v = spline_eval_pairs(r, coefs, zi, zj, x0, h, n)
+        v = spline_eval_pairs(r, coefs, zi, zj, x0, h, n, self.rtab_poly)
         return jnp.where((r < self.pair_envelope[zi, zj, 0])[:, None], v, 0.0)
 
     def _split_pair(self, V):
@@ -604,12 +607,28 @@ class ACEModel(EdgeSiteModel):
             rnl_coefs_single=(loc(self.rnl_coefs_single, 2) if self.radial_kind == "spline_factorised"
                               else self.rnl_coefs_single),
             blk_rnl_coefs=loc(self.blk_rnl_coefs, 4),          # set only for a compact spline R_nl
-            rtab_coefs=loc(self.rtab_coefs, 4) if self.rtab_grid else self.rtab_coefs,
-            blk_rtab_coefs=loc(self.blk_rtab_coefs, 4) if self.rtab_grid else self.blk_rtab_coefs)
+            rtab_coefs=loc(self.rtab_coefs, 4) if self.rtab_grid and not self.rtab_poly else self.rtab_coefs,
+            blk_rtab_coefs=(loc(self.blk_rtab_coefs, 4) if self.rtab_grid and not self.rtab_poly
+                            else self.blk_rtab_coefs))
+
+    def spline_poly(self):
+        """The radial table (`rtab_grid`; required) in `radial.spline_poly`'s form: R, R' and R'' in r
+        then keep the relative precision of the dtype, where `spline_local`'s form (what `with_dtype`
+        applies otherwise) loses R'' in float32.  Apply in float64, before `with_dtype`.  Idempotent.
+        The JAX model reads it; the kernels do not (`ffi.kernel_inputs` refuses)."""
+        if not self.rtab_grid:
+            raise ValueError("spline_poly needs the radial table: apply with_radial_table (radial_table=) first")
+        if self.rtab_poly:
+            return self
+        if self.rtab_coefs.ndim != 4:
+            raise ValueError("spline_poly: the radial table is in spline_local's form already; apply it "
+                             "before with_dtype")
+        return _dc.replace(self, rtab_poly=True, rtab_coefs=spline_poly(self.rtab_coefs),
+                           blk_rtab_coefs=None if self.blk_rtab_coefs is None else spline_poly(self.blk_rtab_coefs))
 
     # -------------------------------------------------- radial table hooks (`splinify.radial_table`)
     def without_radial_table(self):
-        return (_dc.replace(self, rtab_grid=(), rtab_coefs=None, blk_rtab_coefs=None)
+        return (_dc.replace(self, rtab_grid=(), rtab_coefs=None, blk_rtab_coefs=None, rtab_poly=False)
                 if self.rtab_grid else self)
 
     def table_cutoffs(self):

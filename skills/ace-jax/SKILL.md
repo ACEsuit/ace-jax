@@ -388,6 +388,17 @@ User page: `docs/user/howto/batch.md`; numbers: `docs/dev/batched-evaluation-res
   momenta and removes the COM over all slots, drifting real atoms), `batch.zero_padding` after Langevin,
   `batch.temperature(p, mass, live)`; Nose-Hoover counts padding as DOF -> only unpadded (one-size)
   batches. Tests `tests/test_batch_md.py`.
+- Hessian-vector products (tangent / Newton-Krylov methods, in place of a difference of forces):
+  `hvp = nb.hvp_fn(nl, precision="mixed")`, `Hw = jax.vmap(hvp)(R, w, nl)` (H = d2E/dR dR; the forces change by
+  -H w; float64 in and out; jit / vmap / lax.scan as `energy_fn`; `bc.hvp_fn(K, chunk, precision)`,
+  `batch.hvp_fn(energy)` for any JAX-model energy). Exact (jvp of grad), ~2.4 gradient costs. Always the JAX
+  model (`calc.hvp_model(precision)`; the kernels have no second derivatives, so `ffi=True` calculators work:
+  kernel for the trajectory, `hvp_fn` for the products). "mixed" (default): the model in float32 (radial table
+  held as a cubic per interval, `ACEModel.spline_poly`) on float64 positions and edge vectors; "float64": all
+  float64. RTX A4500, JAX 0.12.1, 3,360-atom Si slab, linear ACE: 16 ms mixed (18 ms with JAX 0.11.2), 51 ms float64, a float64 kernel
+  force call 23 ms; H w within 4e-4 to 7e-4 of float64 (model-dependent: compare the two on your structure).
+  `nb.energy_fn(nl, precision="mixed")` is the same model's energy (float64 gradient with float32 rounding: not
+  for finite differences). Tests `tests/test_hvp.py`.
 
 ### Hamiltonian models (`aj ham`, the `ham` extra; new, interface may change)
 

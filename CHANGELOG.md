@@ -65,6 +65,22 @@
 
 ### Added
 
+- **Hessian-vector products of the batched energy, in mixed precision (`BatchNeighbours.hvp_fn`).**
+  `hvp = nb.hvp_fn(nl)` gives `hvp(R, w, neighbor)` = H w for one structure, where H is the matrix of second
+  derivatives of the energy with respect to the positions. The forces change by -H w along w. The function has
+  the form of `nb.energy_fn(nl)` and operates in `jax.jit`, `jax.vmap` and `jax.lax.scan`. It is an exact
+  derivative (forward over reverse), for tangent and Newton-Krylov methods in place of a finite difference of
+  forces. It always uses the JAX model, also for a calculator with `ffi=True`, because the kernels give no
+  second derivatives. `precision="mixed"` (the default) calculates the model in float32 and keeps the positions,
+  the bond vectors and the result in float64. `precision="float64"` is the reference. For a silicon slab of
+  3,360 atoms with a linear ACE model on an RTX A4500, one product uses 16 ms in mixed precision
+  and 51 ms in float64 (one float64 force calculation of the CUDA kernel: 23 ms). These times are with
+  JAX 0.12.1. With JAX 0.11.2 the mixed product uses 18 ms. The relative error of
+  H w is 4e-4 to 7e-4. The error depends on the model: compare the two precisions on your structure. Also new:
+  `BatchCalculator.hvp_fn`, `batch.hvp_fn(energy)`, `energy_fn(..., precision=)`,
+  `ACECalculator.hvp_model(precision)`, and `ACEModel.spline_poly()`: the radial table as one cubic for each
+  interval, the form in which a float32 table keeps the precision of its second derivative. User page:
+  `docs/user/howto/batch.md`, 'Hessian-vector products'.
 - **Reweight groups of rows of a finished fit (`aj reweight RUN --derived rows.json --plan plan.json`).**
   The command starts from a finished linear `aj fit` run and keeps its hyperparameters. It changes the
   weights of groups of rows by iteratively reweighted least squares: derived-row groups, and the virial

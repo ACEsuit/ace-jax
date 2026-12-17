@@ -708,6 +708,9 @@ def kernel_inputs(model, gpu=False, precision=None, form=None):
     if not (isinstance(model, ACEModel) and model.energy_only and model.rtab_grid):
         raise ValueError("the FFI kernel needs a lean ACEModel with a radial table: "
                          "lean(model, radial_table=True)")
+    if model.rtab_poly:
+        raise ValueError("the FFI kernel reads the radial table as B-spline coefficients, not in "
+                         "spline_poly's form (the JAX model's, for second derivatives)")
     if model.E0.dtype != jnp.float64 and not (gpu and model.E0.dtype == jnp.float32):
         raise ValueError(f"the FFI kernel takes float64, or float32 on the GPU, got {model.E0.dtype}")
     mixed = check_precision(precision)

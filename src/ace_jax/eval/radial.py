@@ -71,14 +71,21 @@ def _bspline_rows(x, x0, h, n):
     return ix[..., None] + jnp.arange(-1, 3), w
 
 
-def spline_eval(x, coefs, x0, h, n):
+def spline_eval(x, coefs, x0, h, n, poly=False):
     """Uniform cubic B-spline, matching Interpolations.cubic_spline_interpolation.
 
     `coefs` has shape (ncoef, F) with ncoef = n + 2: one pad coefficient at each
     end, laid out so that Julia's OffsetArray index 0..n+1 is row 0..n+1 here.
     Evaluation is a 4-coefficient gather and a cubic, as the plan anticipated.
-    Or `spline_local`'s (n - 1, 4, F), the float32 form (`with_dtype`).
+    Or `spline_local`'s (n - 1, 4, F), the float32 form (`with_dtype`); with
+    `poly`, `spline_poly`'s (n - 1, 4, F), a cubic in t per interval (Horner).
     """
+    if poly:
+        k = (x - x0) / h + 1.0
+        ix = jnp.clip(jnp.floor(k).astype(jnp.int32), 1, n - 1)
+        t = (k - ix)[..., None]
+        g = coefs[ix - 1]                         # (..., 4, F): one row per x
+        return ((g[..., 3, :] * t + g[..., 2, :]) * t + g[..., 1, :]) * t + g[..., 0, :]
     idx, w = _bspline_rows(x, x0, h, n)
     if coefs.ndim == 3:                           # local: c_ix + sum_k w_k (c_k - c_ix), sum_k w_k = 1
         g = coefs[idx[..., 1] - 1]                # (..., 4, F): one row per x
@@ -101,14 +108,31 @@ def spline_local(coefs):
     return jnp.concatenate([g[..., :1, :] - base, base, g[..., 2:, :] - base], axis=-2)
 
 
-def _pairs(x, coefs, zi, zj, x0, h, n):
-    return jax.vmap(lambda xx, c: spline_eval(xx, c, x0, h, n))(x, coefs[zi, zj])
+def spline_poly(coefs):
+    """A B-spline table (..., n + 2, F) as its cubic per interval, (..., n - 1, 4, F): row ix - 1 holds
+    [a0, a1, a2, a3] with S = a0 + a1 t + a2 t^2 + a3 t^3 on interval ix (`_bspline_rows`' ix and t).
+    Form it in float64, then cast: every derivative in t is then a sum of terms at their own relative
+    precision, S'' = (2 a2 + 6 a3 t) / h^2 included.  `spline_local`'s differences keep S' that way, but
+    S'' reads their second differences, ~|c'| h^2 from terms ~|c'| h: ~6e-8 |c'| / h of float32 noise,
+    which grows with the grid (a 3,360-atom silicon slab with a linear ACE, Hessian-vector products
+    against float64: 6.5e-3 at 4000 intervals and 2.5e-2 at 16384 in that form, 5e-4 in this one, where
+    the product basis sets it).  Read with `spline_eval(poly=True)`."""
+    c = jnp.asarray(coefs)
+    rows = jnp.arange(c.shape[-2] - 3)[:, None] + jnp.arange(4)
+    g = c[..., rows, :]                           # (..., n - 1, 4, F)
+    c0, c1, c2, c3 = (g[..., k, :] for k in range(4))
+    return jnp.stack([(c0 + 4.0 * c1 + c2) / 6.0, (c2 - c0) / 2.0, (c0 - 2.0 * c1 + c2) / 2.0,
+                      (c3 - c0 + 3.0 * (c1 - c2)) / 6.0], axis=-2)
 
 
-_pairs_jit = jax.jit(_pairs, static_argnames=("x0", "h", "n"))
+def _pairs(x, coefs, zi, zj, x0, h, n, poly=False):
+    return jax.vmap(lambda xx, c: spline_eval(xx, c, x0, h, n, poly))(x, coefs[zi, zj])
 
 
-def spline_eval_pairs(x, coefs, zi, zj, x0, h, n):
+_pairs_jit = jax.jit(_pairs, static_argnames=("x0", "h", "n", "poly"))
+
+
+def spline_eval_pairs(x, coefs, zi, zj, x0, h, n, poly=False):
     """`spline_eval` per edge on its own species pair's table: x, zi, zj (E,),
     coefs (NZ, NZ, ncoef, F) -> (E, F), as `vmap(spline_eval)(x, coefs[zi, zj])`.
 
@@ -124,8 +148,8 @@ def spline_eval_pairs(x, coefs, zi, zj, x0, h, n):
     run_linear_pops_auto pipeline golden at 1e-12.  Explicit row gathers
     measured 1-12% slower on an A100 (bench/perf/results/learned_radial_8192_gather_*.json)."""
     if any(isinstance(a, jax.core.Tracer) for a in (x, coefs, zi, zj)):
-        return _pairs(x, coefs, zi, zj, x0, h, n)
-    return _pairs_jit(x, coefs, zi, zj, x0=x0, h=h, n=n)
+        return _pairs(x, coefs, zi, zj, x0, h, n, poly)
+    return _pairs_jit(x, coefs, zi, zj, x0=x0, h=h, n=n, poly=poly)
 
 
 def env_poly1sr(r, params):
