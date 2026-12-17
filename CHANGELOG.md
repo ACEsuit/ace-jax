@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed
+
+- **Credits for the coupled product basis.** The coupled form of the product basis in the C++ and CUDA
+  kernels (#182), and many of the GPU methods in them, come from Chuck Witt's linear ACE pair style in
+  Symmetrix (`symmetrix/ace`). The README, the Credits page, the kernel sources and `CITATION.cff` now say
+  so. The benchmark page now gives the speed of `symmetrix/ace` for linear ACE. It is not released, so it
+  is in a note and not in the table.
+
 ## 0.8.1 (2026-12-17)
 
 ### Added
@@ -210,7 +218,8 @@ use.
   form. The kernels select the form by operation count: the new form from o4d12 on the silicon ladder,
   and the old form for order 3 and for orders above 4. LAMMPS on 128 cores of an EPYC 7742 (4,096 Si
   atoms): o4d20 goes from 1.53 to 0.49 µs/atom-step in float64, and from 1.09 to 0.35 in mixed precision.
-  `calc.ffi` and the bundle's `ace_jax.ffi` record the form (`form`) and the radial (`radial`).
+  `calc.ffi` and the bundle's `ace_jax.ffi` record the form (`form`) and the radial (`radial`). The coupled
+  form comes from Chuck Witt's linear ACE pair style in Symmetrix (`symmetrix/ace`).
 - **The CUDA kernel uses analytic radials** (#182). For a model with a polynomial radial basis that is not
   splined (maximum l of 8), the CUDA kernel calculates the radial functions and the harmonics in registers,
   with no radial table. On an A100 with 32,768 Si atoms in LAMMPS, in µs/atom-step, float64 then float32:

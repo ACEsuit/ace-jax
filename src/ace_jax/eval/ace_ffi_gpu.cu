@@ -3,6 +3,9 @@
 // lammps-jax's neighbour matrix (positions in, atom energies and forces out), and AceEdgesGpu on the dense edge
 // input of EdgeSiteModel.energy_forces_virial_dense (rij, species, slot mask in, site energies and dE_i/drij
 // out), which is the same passes with E = true.
+// Credit: the coupled form of the product basis (ace_coupled) and the analytic-radial lane kernels (ace_forces_lane,
+// ace_density_lane) follow ideas and measurements of Chuck Witt's linear ACE pair style in Symmetrix
+// (symmetrix/ace, https://github.com/wcwitt/symmetrix); docs/dev/specs/2026-11-19-coupled-product-basis.md.
 #include <algorithm>
 #include <climits>
 #include <cmath>

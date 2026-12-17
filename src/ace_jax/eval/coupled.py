@@ -1,5 +1,8 @@
 """The product basis of a linear ACE in coupled form (docs/dev/specs/2026-11-19-coupled-product-basis.md).
 
+The coupled form, the recoupling and most of the GPU ideas in the kernels that use it are Chuck Witt's, from his
+linear ACE pair style in Symmetrix (`symmetrix/ace`, https://github.com/wcwitt/symmetrix).
+
 `ctilde` has the rotational coupling multiplied out: the monomials of one multiset of (radial column, l) blocks
 of A are a few invariants.  For correlation order <= 4 the site energy is exactly
 

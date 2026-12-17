@@ -75,10 +75,19 @@ At the target, in microseconds per atom-step:
 | GRACE-2L 2l_c16, grace-runtime (mixed precision) | 1.47 | 0.81 |
 
 On the A100, linear ACE o4d20 in the ace-jax GPU kernel has the lowest cost
-at the target. It is 2.6 times faster than MACE c16L0 in Symmetrix 0.3.0.
-On the CPU, these two have approximately the same cost (0.49 and 0.59
-µs/atom-step). Symmetrix 0.3.0 is 3 to 4 times faster than the earlier
-Symmetrix version for these MACE models.
+of the released codes at the target. It is 2.6 times faster than MACE c16L0
+in Symmetrix 0.3.0. On the CPU, these two have approximately the same cost
+(0.49 and 0.59 µs/atom-step). Symmetrix 0.3.0 is 3 to 4 times faster than
+the earlier Symmetrix version for these MACE models.
+
+!!! note "Linear ACE in Symmetrix"
+    Symmetrix also has a LAMMPS pair style for linear ACE, `symmetrix/ace`.
+    It is in development and is not released, so the table does not show it.
+    On the A100, it evaluates the silicon models of this page 1.4 to 2.4
+    times faster than the ace-jax GPU kernel. For o4d20, its cost is
+    approximately 0.12 µs/atom-step in float64. The coupled form of the
+    product basis in the ace-jax kernels comes from this pair style, by Chuck
+    Witt. See [Credits](licence.md#credits).
 
 In these ladders, PACE (pacemaker), ACE with learned radials, PACE-shaped
 ACE, NEP, the GAP refits and GRACE-FS do not reach the target. GRACE-1L
