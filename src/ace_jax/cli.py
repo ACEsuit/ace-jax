@@ -1127,12 +1127,40 @@ def _reweight_parser(sub):
     e.add_argument("dir", help="the aj reweight output directory")
     e.add_argument("spec", help="SET:i, SET (its primary selection) or benchmark")
     e.add_argument("--out", required=True)
+    e.add_argument("--uq", choices=["ard"], default=None,
+                   help="ard: also the ARD stage of aj fit --uq ard (posterior.npz) on the iterate's rows at the run's "
+                        "hyperparameters (ard prior fixed): its shape factor is the CR3 jackknife of the reweighted fit")
+    g = e.add_argument_group("ARD options (with --uq ard; default: the run's, clusters whole configurations)")
+    for flag, kw in REWEIGHT_ARD_FLAGS:
+        g.add_argument(flag, default=None, **kw)
+
+
+# (flag, argparse kwargs) of the aj fit ARD options reweight export takes; dest = the FitConfig field
+REWEIGHT_ARD_FLAGS = [
+    ("--ard-cluster-by", dict(metavar="KEY|runs", help="jackknife clusters: configurations sharing info[KEY], or "
+                                                      "detected MD runs")),
+    ("--ard-cluster-size", dict(type=float, help="cluster block side in units of r_cut (default inf: whole "
+                                                 "configurations)")),
+    ("--ard-val-frac", dict(type=float)), ("--ard-coverage", dict(type=float)),
+    ("--ard-groups", dict(choices=["distortion", "none"])), ("--ard-press", dict(choices=["exact", "block"])),
+    ("--ard-transfer", dict(choices=["exponent", "sqrt", "none"])), ("--ard-n-min", dict(type=int)),
+    ("--ard-mode", dict(choices=["joint", "sequential"], help="default sequential (the same posterior at a fixed prior)")),
+    ("--force-shape", dict(dest="ard_force_shape", choices=["iso", "aniso"])),
+]
+
+
+def _reweight_ard(a):
+    return {(kw.get("dest") or f[2:].replace("-", "_")): getattr(a, kw.get("dest") or f[2:].replace("-", "_"))
+            for f, kw in REWEIGHT_ARD_FLAGS}
 
 
 def cmd_reweight(a):
     from .fit.reweight import export, reweight
     if a.cmd == "reweight-export":
-        export(a.dir, a.spec, a.out, run_config)
+        import time
+        t0 = time.time()
+        export(a.dir, a.spec, a.out, run_config, uq=a.uq, ard=_reweight_ard(a),
+               log=lambda *s: print(f"[{time.time() - t0:7.0f} s]", *s, flush=True))
         return
     import time
     t0 = time.time()
